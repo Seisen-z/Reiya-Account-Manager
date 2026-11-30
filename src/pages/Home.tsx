@@ -342,7 +342,7 @@ export default function Home() {
   const pushLaunchHistory = useCallback((userId: number, username: string, placeId: string, gameName: string) => {
     setLaunchHistory(prev => {
       const entry = {userId,username,placeId,gameName};
-      const next = [entry, ...prev.filter(h => !(h.userId===userId && h.placeId===placeId))].slice(0,3);
+      const next = [entry, ...prev.filter(h => !(h.userId===userId && h.placeId===placeId))].slice(0,6);
       localStorage.setItem("reiya_launch_history", JSON.stringify(next));
       return next;
     });

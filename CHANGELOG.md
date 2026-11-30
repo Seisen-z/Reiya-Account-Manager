@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.2.3 - 2026-12-01
+
+### Added
+- Opening Reiya while it's already running now brings the existing window back, even from the tray, instead of showing an "already running" message.
+- A new welcome tour for first-time users explains how to launch, how to add accounts and how your logins are kept safe.
+
+### Improved
+- Redesigned update screen: see download size, speed and time left, clear Download → Install → Restart steps, and read what's new while the update installs.
+- "Launch again" on Home now remembers your last 6 launches instead of 3.
+- Show Reiya in the tray menu, and clicking the tray icon, now also restore a minimized window.
+
+### Fixed
+- If an update fails, the update screen now offers Try again and explains what happened.
+
 ## v1.2.2 - 2026-11-26
 
 ### Added

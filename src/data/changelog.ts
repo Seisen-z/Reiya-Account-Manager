@@ -40,6 +40,17 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.2.3", date: "2026-12-01", title: "Smoother updates, a new welcome tour and one-click reopening",
+    changes: [
+      { kind: "new", text: "Opening Reiya while it's already running now brings the existing window back, even from the tray, instead of showing an \"already running\" message." },
+      { kind: "new", text: "A new welcome tour for first-time users explains how to launch, how to add accounts and how your logins are kept safe." },
+      { kind: "improved", text: "Redesigned update screen: see download size, speed and time left, clear Download → Install → Restart steps, and read what's new while the update installs." },
+      { kind: "improved", text: "\"Launch again\" on Home now remembers your last 6 launches instead of 3." },
+      { kind: "improved", text: "Show Reiya in the tray menu, and clicking the tray icon, now also restore a minimized window." },
+      { kind: "fixed", text: "If an update fails, the update screen now offers Try again and explains what happened." },
+    ],
+  },
+  {
     version: "1.2.2", date: "2026-11-26", title: "A simpler, redesigned Reiya",
     changes: [
       { kind: "new", text: "Redesigned Home page: pick an account on the left, a game in the middle, and press Launch in the bar at the bottom. Advanced options (Job ID, private server code) live under Options." },

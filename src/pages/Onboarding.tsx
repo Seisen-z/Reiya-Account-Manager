@@ -1,342 +1,325 @@
-﻿import { useState } from "react";
+﻿import { useEffect, useState, ReactNode } from "react";
+import { motion, AnimatePresence } from "motion/react";
+import { useLanguage } from "../context/LanguageContext";
 
 interface Props {
   onDone: () => void;
 }
 
-const STEPS = [
-  {
-    id: "welcome",
-    badge: "WELCOME",
-    title: "Welcome to Reiya",
-    subtitle: "Your all-in-one Roblox account manager",
-    body: "Manage multiple Roblox accounts, track sessions, launch games, and configure your client — all from one place.",
-    visual: <WelcomeVisual />,
-  },
-  {
-    id: "features",
-    badge: "WHAT YOU GET",
-    title: "Everything you need",
-    subtitle: "Built for serious players",
-    body: null,
-    visual: <FeaturesVisual />,
-  },
-  {
-    id: "accounts",
-    badge: "ACCOUNTS",
-    title: "Add your first account",
-    subtitle: "Paste a cookie, log in, or import a list",
-    body: "Click the + button on the home screen to add accounts. You can import via cookie, browser login, or username:password combos.",
-    visual: <AccountVisual />,
-  },
-  {
-    id: "ready",
-    badge: "ALL SET",
-    title: "You're ready to go",
-    subtitle: "Explore at your own pace",
-    body: "Explore the sidebar: launch games from Home, manage accounts, browse the Hub, and configure your client via Bootstrapper.",
-    visual: <ReadyVisual />,
-  },
-];
+const ACCENT = "#34D399";
+
+type StepId = "welcome" | "launch" | "add" | "safe" | "tour";
+const STEP_IDS: StepId[] = ["welcome", "launch", "add", "safe", "tour"];
 
 export default function Onboarding({ onDone }: Props) {
+  const { t } = useLanguage();
   const [step, setStep] = useState(0);
+  const [dir, setDir] = useState(1);
   const [exiting, setExiting] = useState(false);
 
-  const current = STEPS[step];
-  const isLast = step === STEPS.length - 1;
+  const id = STEP_IDS[step];
+  const isLast = step === STEP_IDS.length - 1;
 
-  const handleNext = () => {
-    if (isLast) {
-      handleFinish();
-    } else {
-      setStep(s => s + 1);
-    }
+  const go = (next: number) => {
+    if (next < 0 || next >= STEP_IDS.length) return;
+    setDir(next > step ? 1 : -1);
+    setStep(next);
   };
 
-  const handleFinish = () => {
+  const finish = () => {
+    if (exiting) return;
     setExiting(true);
     localStorage.setItem("reiya_onboarding_v1", "done");
-    setTimeout(onDone, 400);
+    setTimeout(onDone, 350);
   };
+
+  const next = () => (isLast ? finish() : go(step + 1));
+
+  // Keyboard: → / Enter next, ← back, Esc skip
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); next(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); go(step - 1); }
+      else if (e.key === "Escape") { e.preventDefault(); finish(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const content: Record<StepId, { badge: string; title: string; body: string; points?: string[]; visual: ReactNode }> = {
+    welcome: {
+      badge: t("ob_welcome_badge"),
+      title: t("ob_welcome_title"),
+      body: t("ob_welcome_body"),
+      points: [t("ob_welcome_p1"), t("ob_welcome_p2"), t("ob_welcome_p3")],
+      visual: <WelcomeVisual />,
+    },
+    launch: {
+      badge: t("ob_launch_badge"),
+      title: t("ob_launch_title"),
+      body: t("ob_launch_body"),
+      points: [t("ob_launch_p1"), t("ob_launch_p2"), t("ob_launch_p3")],
+      visual: <LaunchVisual t={t} />,
+    },
+    add: {
+      badge: t("ob_add_badge"),
+      title: t("ob_add_title"),
+      body: t("ob_add_body"),
+      visual: <AddVisual t={t} />,
+    },
+    safe: {
+      badge: t("ob_safe_badge"),
+      title: t("ob_safe_title"),
+      body: t("ob_safe_body"),
+      points: [t("ob_safe_p1"), t("ob_safe_p2"), t("ob_safe_p3")],
+      visual: <SafeVisual />,
+    },
+    tour: {
+      badge: t("ob_tour_badge"),
+      title: t("ob_tour_title"),
+      body: t("ob_tour_body"),
+      visual: <TourVisual t={t} />,
+    },
+  };
+  const c = content[id];
 
   return (
     <div style={{
-      position: "fixed", inset: 0, zIndex: 99999,
-      background: "#07080a",
-      display: "flex", flexDirection: "column",
-      alignItems: "center", justifyContent: "center",
-      opacity: exiting ? 0 : 1,
-      transition: "opacity 0.4s ease",
-      overflow: "hidden",
+      position: "fixed", inset: 0, zIndex: 99999, background: "#07080a",
+      display: "flex", alignItems: "center", justifyContent: "center", padding: 24,
+      opacity: exiting ? 0 : 1, transition: "opacity 0.35s ease", overflow: "auto",
     }}>
-      {/* Ambient glow */}
-      <div style={{
-        position: "absolute", inset: 0, pointerEvents: "none",
-        background: "radial-gradient(ellipse 60% 40% at 50% 0%, var(--g04) 0%, transparent 70%)",
-      }} />
+      <div style={{ position: "absolute", inset: 0, pointerEvents: "none", background: `radial-gradient(ellipse 60% 45% at 50% 0%, ${ACCENT}12 0%, transparent 70%)` }} />
 
-      {/* Step dots */}
-      <div style={{ position: "absolute", top: 28, display: "flex", gap: 8 }}>
-        {STEPS.map((_, i) => (
-          <div key={i} onClick={() => i < step && setStep(i)} style={{
-            width: i === step ? 20 : 6, height: 6, borderRadius: 99,
-            background: i === step ? "var(--accent)" : i < step ? "var(--g35)" : "var(--g10)",
-            transition: "all 0.3s ease", cursor: i < step ? "pointer" : "default",
-          }} />
-        ))}
-      </div>
-
-      {/* Skip button */}
-      {!isLast && (
-        <button onClick={handleFinish} style={{
-          position: "absolute", top: 22, right: 28,
-          padding: "6px 14px", borderRadius: 8,
-          border: "1px solid var(--g06)",
-          background: "transparent", color: "var(--t3)",
-          fontSize: 11.5, fontWeight: 600, cursor: "pointer",
-          transition: "color 0.15s",
-        }}
-          onMouseEnter={e => e.currentTarget.style.color = "var(--t2)"}
-          onMouseLeave={e => e.currentTarget.style.color = "var(--t3)"}>
-          Skip
-        </button>
-      )}
-
-      {/* Main card */}
-      <div style={{
-        width: "100%", maxWidth: 720,
-        padding: "0 32px",
-        display: "flex", flexDirection: "column", alignItems: "center",
-        gap: 0,
-      }}>
-        {/* Visual area */}
-        <div style={{
-          width: "100%", height: 280,
-          display: "flex", alignItems: "center", justifyContent: "center",
-          marginBottom: 36,
-        }}>
-          {current.visual}
-        </div>
-
-        {/* Badge */}
-        <div style={{
-          fontSize: 9.5, fontWeight: 900, letterSpacing: "0.14em",
-          color: "var(--g35)", marginBottom: 12,
-        }}>
-          {current.badge}
-        </div>
-
-        {/* Title */}
-        <h1 style={{
-          fontSize: 32, fontWeight: 900, color: "#F0F1F6",
-          letterSpacing: "-0.8px", lineHeight: 1.1,
-          textAlign: "center", marginBottom: 10,
-        }}>
-          {current.title}
-        </h1>
-
-        {/* Subtitle */}
-        <p style={{
-          fontSize: 14, color: "var(--t2)", fontWeight: 500,
-          textAlign: "center", marginBottom: current.body ? 12 : 0,
-        }}>
-          {current.subtitle}
-        </p>
-
-        {/* Body */}
-        {current.body && (
-          <p style={{
-            fontSize: 12.5, color: "var(--t3)", textAlign: "center",
-            lineHeight: 1.6, maxWidth: 500,
-          }}>
-            {current.body}
-          </p>
-        )}
-
-        {/* Features grid on step 2 */}
-        {current.id === "features" && (
-          <div style={{
-            display: "grid", gridTemplateColumns: "repeat(2, 1fr)",
-            gap: 10, marginTop: 18, width: "100%", maxWidth: 520,
-          }}>
-            {FEATURES.map(f => (
-              <div key={f.label} style={{
-                display: "flex", alignItems: "flex-start", gap: 12,
-                padding: "12px 14px", borderRadius: 12,
-                background: "var(--g02)",
-                border: "1px solid var(--g05)",
-              }}>
-                <div style={{
-                  width: 30, height: 30, borderRadius: 8, flexShrink: 0,
-                  background: f.color + "15", border: `1px solid ${f.color}25`,
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                  fontSize: 14,
-                }}>
-                  {f.icon}
-                </div>
-                <div>
-                  <div style={{ fontSize: 11.5, fontWeight: 800, color: "var(--t1)", marginBottom: 2 }}>{f.label}</div>
-                  <div style={{ fontSize: 10, color: "var(--t3)", lineHeight: 1.4 }}>{f.desc}</div>
-                </div>
-              </div>
+      <div style={{ position: "relative", width: "100%", maxWidth: 940 }}>
+        {/* Progress */}
+        <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 18 }}>
+          <div style={{ flex: 1, display: "flex", gap: 6 }}>
+            {STEP_IDS.map((s, i) => (
+              <button
+                key={s}
+                onClick={() => i <= step && go(i)}
+                aria-label={`${t("ob_step")} ${i + 1}`}
+                style={{
+                  flex: 1, height: 5, borderRadius: 99, border: "none", padding: 0,
+                  background: i <= step ? ACCENT : "rgba(255,255,255,0.1)",
+                  opacity: i < step ? 0.55 : 1,
+                  cursor: i <= step ? "pointer" : "default", transition: "background .3s",
+                }}
+              />
             ))}
           </div>
-        )}
+          <span style={{ fontSize: 11.5, fontWeight: 700, color: "rgba(255,255,255,0.45)", fontVariantNumeric: "tabular-nums" }}>{step + 1} / {STEP_IDS.length}</span>
+          {!isLast && (
+            <button onClick={finish} style={{ padding: "6px 14px", borderRadius: 9, border: "1px solid rgba(255,255,255,0.12)", background: "transparent", color: "rgba(255,255,255,0.55)", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>
+              {t("ob_skip")}
+            </button>
+          )}
+        </div>
 
-        {/* CTA button */}
-        <button onClick={handleNext} style={{
-          marginTop: 32,
-          padding: "12px 40px", borderRadius: 12,
-          border: "none",
-          background: isLast ? "var(--accent)" : "var(--accent)",
-          color: "#07080a",
-          fontSize: 13.5, fontWeight: 800, letterSpacing: "-0.1px",
-          cursor: "pointer",
-          boxShadow: "0 4px 20px var(--g15)",
-          transition: "all 0.15s ease",
-          display: "flex", alignItems: "center", gap: 8,
-        }}
-          onMouseEnter={e => { e.currentTarget.style.transform = "translateY(-1px)"; e.currentTarget.style.boxShadow = "0 6px 24px rgba(232,232,232,0.22)"; }}
-          onMouseLeave={e => { e.currentTarget.style.transform = "none"; e.currentTarget.style.boxShadow = "0 4px 20px var(--g15)"; }}>
-          {isLast ? "Get Started" : "Continue"}
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            {isLast
-              ? <><polyline points="20 6 9 17 4 12" /></>
-              : <><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></>
-            }
-          </svg>
-        </button>
+        {/* Card */}
+        <div style={{
+          display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
+          borderRadius: 22, overflow: "hidden", minHeight: 440,
+          background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.08)",
+          boxShadow: "0 30px 80px rgba(0,0,0,0.5)",
+        }}>
+          {/* Text side */}
+          <div style={{ padding: "40px 38px", display: "flex", flexDirection: "column" }}>
+            <AnimatePresence mode="wait" custom={dir}>
+              <motion.div
+                key={id}
+                custom={dir}
+                initial={{ opacity: 0, x: dir * 24 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: dir * -24 }}
+                transition={{ duration: 0.22, ease: "easeOut" }}
+                style={{ flex: 1 }}
+              >
+                <div style={{ fontSize: 10.5, fontWeight: 900, letterSpacing: "0.14em", color: ACCENT, marginBottom: 12 }}>{c.badge.toUpperCase()}</div>
+                <h1 style={{ fontSize: 30, fontWeight: 900, color: "#F0F1F6", letterSpacing: "-0.8px", lineHeight: 1.12, margin: 0 }}>{c.title}</h1>
+                <p style={{ fontSize: 13.5, color: "rgba(255,255,255,0.62)", lineHeight: 1.65, margin: "14px 0 0" }}>{c.body}</p>
+                {c.points && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 22 }}>
+                    {c.points.map(p => (
+                      <div key={p} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                        <span style={{ width: 20, height: 20, borderRadius: "50%", background: `${ACCENT}1F`, color: ACCENT, fontSize: 11, fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: 1 }}>✓</span>
+                        <span style={{ fontSize: 13, color: "rgba(255,255,255,0.78)", lineHeight: 1.5 }}>{p}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </motion.div>
+            </AnimatePresence>
 
-        {/* Step counter */}
-        <div style={{ marginTop: 16, fontSize: 10, color: "var(--t3)", fontWeight: 600 }}>
-          {step + 1} of {STEPS.length}
+            {/* Navigation */}
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 30 }}>
+              {step > 0 && (
+                <button onClick={() => go(step - 1)} style={{ height: 44, padding: "0 18px", borderRadius: 12, border: "1px solid rgba(255,255,255,0.12)", background: "transparent", color: "rgba(255,255,255,0.75)", fontSize: 13, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>
+                  {t("ob_back")}
+                </button>
+              )}
+              <button
+                onClick={next}
+                autoFocus
+                style={{
+                  height: 44, padding: "0 26px", borderRadius: 12, border: "none",
+                  background: ACCENT, color: "#07080a", fontSize: 13.5, fontWeight: 900, cursor: "pointer",
+                  display: "flex", alignItems: "center", gap: 8, boxShadow: `0 6px 22px ${ACCENT}38`, fontFamily: "inherit",
+                }}
+              >
+                {isLast ? t("ob_get_started") : t("ob_continue")}
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                  {isLast ? <polyline points="20 6 9 17 4 12" /> : <><line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" /></>}
+                </svg>
+              </button>
+              <span style={{ marginLeft: "auto", fontSize: 10.5, color: "rgba(255,255,255,0.35)" }}>{t("ob_keys_hint")}</span>
+            </div>
+          </div>
+
+          {/* Visual side */}
+          <div style={{ position: "relative", background: "rgba(255,255,255,0.025)", borderLeft: "1px solid rgba(255,255,255,0.06)", display: "flex", alignItems: "center", justifyContent: "center", padding: 32, overflow: "hidden" }}>
+            <div style={{ position: "absolute", inset: 0, background: `radial-gradient(circle at 50% 40%, ${ACCENT}10 0%, transparent 65%)`, pointerEvents: "none" }} />
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={id}
+                initial={{ opacity: 0, scale: 0.96, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.97 }}
+                transition={{ duration: 0.25, ease: "easeOut" }}
+                style={{ position: "relative", width: "100%", display: "flex", justifyContent: "center" }}
+              >
+                {c.visual}
+              </motion.div>
+            </AnimatePresence>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-/* ── Visuals ── */
+/* ── Visuals: small mock-ups of the real app ── */
+
+const panel: React.CSSProperties = {
+  borderRadius: 14, background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.09)",
+};
+
+function Avatar({ letter, color }: { letter: string; color: string }) {
+  return <div style={{ width: 30, height: 30, borderRadius: "50%", background: `${color}30`, color, fontSize: 12, fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{letter}</div>;
+}
 
 function WelcomeVisual() {
+  const accounts = [
+    { n: "Main", c: "#60A5FA", s: "Playing" },
+    { n: "Alt 1", c: "#A78BFA", s: "Playing" },
+    { n: "Alt 2", c: "#FBBF24", s: "Ready" },
+  ];
   return (
-    <div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center", width: "100%", height: "100%" }}>
-      {/* Outer glow rings */}
-      {[160, 200, 240].map((size, i) => (
-        <div key={i} style={{
-          position: "absolute",
-          width: size, height: size, borderRadius: "50%",
-          border: `1px solid rgba(232,232,232,${0.06 - i * 0.015})`,
-          animation: `pulse-ring ${2.5 + i * 0.5}s ease-in-out infinite`,
-        }} />
-      ))}
-      {/* Logo box */}
-      <div style={{
-        width: 96, height: 96, borderRadius: 22,
-        background: "linear-gradient(135deg, var(--g12) 0%, var(--g04) 100%)",
-        border: "1px solid var(--g20)",
-        boxShadow: "0 0 40px var(--g08), inset 0 1px 0 var(--g10)",
-        display: "flex", alignItems: "center", justifyContent: "center",
-        fontSize: 42, position: "relative",
-      }}>
-        🎮
-      </div>
-    </div>
-  );
-}
-
-function FeaturesVisual() {
-  return (
-    <div style={{ display: "flex", gap: 10, alignItems: "center", justifyContent: "center", width: "100%" }}>
-      {[
-        { icon: "👤", label: "Multi-Account", color: "#60A5FA" },
-        { icon: "🚀", label: "Quick Launch", color: "#34D399" },
-        { icon: "📊", label: "Session Stats", color: "#A78BFA" },
-        { icon: "⚙️", label: "Bootstrapper", color: "#FBBF24" },
-      ].map((item, i) => (
-        <div key={i} style={{
-          display: "flex", flexDirection: "column", alignItems: "center", gap: 10,
-          padding: "18px 16px", borderRadius: 16,
-          background: `${item.color}08`,
-          border: `1px solid ${item.color}25`,
-          minWidth: 90,
-          boxShadow: `0 0 20px ${item.color}08`,
-        }}>
-          <div style={{ fontSize: 28 }}>{item.icon}</div>
-          <div style={{ fontSize: 10, fontWeight: 700, color: item.color, textAlign: "center", whiteSpace: "nowrap" }}>{item.label}</div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function AccountVisual() {
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, width: "100%", maxWidth: 360 }}>
-      {[
-        { name: "Player1", tag: "Main", color: "#34D399", avatar: "🙂" },
-        { name: "AltAccount", tag: "Alt", color: "#60A5FA", avatar: "😎" },
-        { name: "TradingAcc", tag: "Trade", color: "#A78BFA", avatar: "💎" },
-      ].map((acc, i) => (
-        <div key={i} style={{
-          display: "flex", alignItems: "center", gap: 12,
-          padding: "10px 14px", borderRadius: 12,
-          background: "var(--g02)",
-          border: "1px solid var(--g06)",
-          opacity: i === 0 ? 1 : 0.5 + i * 0.1,
-        }}>
-          <div style={{ width: 32, height: 32, borderRadius: 8, background: "var(--g05)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16 }}>
-            {acc.avatar}
-          </div>
+    <div style={{ width: "100%", maxWidth: 330, display: "flex", flexDirection: "column", gap: 10 }}>
+      {accounts.map((a, i) => (
+        <motion.div key={a.n} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.08 * i }}
+          style={{ ...panel, display: "flex", alignItems: "center", gap: 12, padding: "11px 14px" }}>
+          <Avatar letter={a.n[0]} color={a.c} />
           <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--t1)" }}>{acc.name}</div>
-            <div style={{ fontSize: 10, color: "var(--t3)" }}>User #{1000 + i * 337}</div>
+            <div style={{ fontSize: 13, fontWeight: 800, color: "#F0F1F6" }}>{a.n}</div>
+            <div style={{ fontSize: 11, color: a.s === "Playing" ? ACCENT : "rgba(255,255,255,0.5)", fontWeight: 700, marginTop: 1 }}>● {a.s}</div>
           </div>
-          <span style={{ fontSize: 9, fontWeight: 800, padding: "3px 8px", borderRadius: 6, background: acc.color + "18", color: acc.color }}>
-            {acc.tag}
+          <span style={{ fontSize: 10, fontWeight: 900, padding: "4px 9px", borderRadius: 7, background: a.s === "Playing" ? `${ACCENT}22` : "rgba(255,255,255,0.08)", color: a.s === "Playing" ? ACCENT : "rgba(255,255,255,0.7)" }}>
+            {a.s === "Playing" ? "LIVE" : "▶ LAUNCH"}
           </span>
-          <div style={{ width: 7, height: 7, borderRadius: "50%", background: "#34D399", boxShadow: "0 0 6px #34D399" }} />
+        </motion.div>
+      ))}
+    </div>
+  );
+}
+
+function LaunchVisual({ t }: { t: (k: string) => string }) {
+  const steps = [
+    { n: 1, label: t("ob_launch_v1"), node: <div style={{ display: "flex", alignItems: "center", gap: 10 }}><Avatar letter="M" color="#60A5FA" /><span style={{ fontSize: 12.5, fontWeight: 800, color: "#F0F1F6" }}>Main</span></div> },
+    { n: 2, label: t("ob_launch_v2"), node: <div style={{ display: "flex", alignItems: "center", gap: 10 }}><div style={{ width: 30, height: 30, borderRadius: 8, background: "linear-gradient(135deg,#F59E0B,#EF4444)" }} /><span style={{ fontSize: 12.5, fontWeight: 800, color: "#F0F1F6" }}>Blox Fruits</span></div> },
+    { n: 3, label: t("ob_launch_v3"), node: <div style={{ height: 32, padding: "0 18px", borderRadius: 9, background: "#fff", color: "#07080a", fontSize: 12, fontWeight: 900, display: "flex", alignItems: "center", gap: 6 }}>▶ {t("launch")}</div> },
+  ];
+  return (
+    <div style={{ width: "100%", maxWidth: 330, display: "flex", flexDirection: "column", gap: 8 }}>
+      {steps.map((s, i) => (
+        <div key={s.n}>
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12 * i }}
+            style={{ ...panel, display: "flex", alignItems: "center", gap: 12, padding: "12px 14px" }}>
+            <span style={{ width: 24, height: 24, borderRadius: "50%", background: ACCENT, color: "#07080a", fontSize: 11.5, fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{s.n}</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 10, fontWeight: 800, color: "rgba(255,255,255,0.45)", letterSpacing: "0.06em", marginBottom: 6 }}>{s.label.toUpperCase()}</div>
+              {s.node}
+            </div>
+          </motion.div>
+          {i < steps.length - 1 && <div style={{ width: 2, height: 10, background: `${ACCENT}55`, marginLeft: 25 }} />}
         </div>
       ))}
     </div>
   );
 }
 
-function ReadyVisual() {
+function AddVisual({ t }: { t: (k: string) => string }) {
+  const ways = [
+    { icon: "🔑", title: t("ob_add_w1"), sub: t("ob_add_w1_sub"), tag: t("ob_recommended") },
+    { icon: "👤", title: t("ob_add_w2"), sub: t("ob_add_w2_sub") },
+    { icon: "📋", title: t("ob_add_w3"), sub: t("ob_add_w3_sub") },
+    { icon: "📄", title: t("ob_add_w4"), sub: t("ob_add_w4_sub") },
+  ];
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 16 }}>
-      <div style={{
-        width: 100, height: 100, borderRadius: "50%",
-        background: "rgba(52,211,153,0.08)",
-        border: "1px solid rgba(52,211,153,0.25)",
-        display: "flex", alignItems: "center", justifyContent: "center",
-        boxShadow: "0 0 40px rgba(52,211,153,0.1)",
-      }}>
-        <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#34D399" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-          <polyline points="20 6 9 17 4 12" />
-        </svg>
-      </div>
-      <div style={{ display: "flex", gap: 8 }}>
-        {["Home", "Accounts", "Hub", "Bootstrapper", "Settings"].map(page => (
-          <div key={page} style={{
-            padding: "5px 11px", borderRadius: 8,
-            background: "var(--g02)", border: "1px solid var(--g06)",
-            fontSize: 10, fontWeight: 700, color: "var(--t3)",
-          }}>
-            {page}
-          </div>
+    <div style={{ width: "100%", maxWidth: 360 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 9 }}>
+        {ways.map((w, i) => (
+          <motion.div key={w.title} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.06 * i }}
+            style={{ ...panel, padding: "14px 13px", position: "relative", border: i === 0 ? `1px solid ${ACCENT}66` : panel.border }}>
+            {w.tag && <span style={{ position: "absolute", top: -8, right: 10, fontSize: 9, fontWeight: 900, padding: "2px 7px", borderRadius: 6, background: ACCENT, color: "#07080a" }}>{w.tag}</span>}
+            <div style={{ fontSize: 20 }}>{w.icon}</div>
+            <div style={{ fontSize: 12.5, fontWeight: 800, color: "#F0F1F6", marginTop: 8 }}>{w.title}</div>
+            <div style={{ fontSize: 10.5, color: "rgba(255,255,255,0.5)", marginTop: 3, lineHeight: 1.4 }}>{w.sub}</div>
+          </motion.div>
         ))}
       </div>
+      <div style={{ marginTop: 14, fontSize: 11.5, color: "rgba(255,255,255,0.55)", textAlign: "center", lineHeight: 1.5 }}>{t("ob_add_plan")}</div>
     </div>
   );
 }
 
-const FEATURES = [
-  { icon: "👥", label: "Multi-Account", desc: "Manage unlimited Roblox accounts in one place.", color: "#60A5FA" },
-  { icon: "🚀", label: "Quick Launch", desc: "Launch any account into any game in one click.", color: "#34D399" },
-  { icon: "📊", label: "Session Tracking", desc: "See playtime stats, top games, and history.", color: "#A78BFA" },
-  { icon: "⚡", label: "FastFlags", desc: "Inject client flags to customize the Roblox runtime.", color: "#FBBF24" },
-  { icon: "🔒", label: "Secure Storage", desc: "Cookies are AES-encrypted at rest on your machine.", color: "#F87171" },
-  { icon: "🖥️", label: "Bootstrapper", desc: "Install and update Roblox without the official launcher.", color: "#818CF8" },
-];
+function SafeVisual() {
+  return (
+    <div style={{ position: "relative", width: 230, height: 230, display: "flex", alignItems: "center", justifyContent: "center" }}>
+      {[230, 180, 130].map((s, i) => (
+        <div key={s} style={{ position: "absolute", width: s, height: s, borderRadius: "50%", border: `1px solid ${ACCENT}${["14", "22", "33"][i]}` }} />
+      ))}
+      <motion.div initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: "spring", stiffness: 260, damping: 20 }}
+        style={{ width: 92, height: 92, borderRadius: 26, background: `${ACCENT}18`, border: `1px solid ${ACCENT}55`, boxShadow: `0 0 40px ${ACCENT}25`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke={ACCENT} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="M9 12l2 2 4-4" />
+        </svg>
+      </motion.div>
+    </div>
+  );
+}
+
+function TourVisual({ t }: { t: (k: string) => string }) {
+  const pages = [
+    { name: t("home"), desc: t("ob_tour_home"), c: "#60A5FA" },
+    { name: t("accounts"), desc: t("ob_tour_accounts"), c: "#A78BFA" },
+    { name: "Hub", desc: t("ob_tour_hub"), c: ACCENT },
+    { name: "Bootstrapper", desc: t("ob_tour_boot"), c: "#FBBF24" },
+    { name: t("settings"), desc: t("ob_tour_settings"), c: "#94A3B8" },
+  ];
+  return (
+    <div style={{ width: "100%", maxWidth: 340, display: "flex", flexDirection: "column", gap: 7 }}>
+      {pages.map((p, i) => (
+        <motion.div key={p.name} initial={{ opacity: 0, x: 14 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.06 * i }}
+          style={{ ...panel, display: "flex", alignItems: "center", gap: 12, padding: "10px 13px" }}>
+          <span style={{ width: 8, height: 8, borderRadius: "50%", background: p.c, flexShrink: 0 }} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 800, color: "#F0F1F6" }}>{p.name}</div>
+            <div style={{ fontSize: 11, color: "rgba(255,255,255,0.5)", marginTop: 1 }}>{p.desc}</div>
+          </div>
+        </motion.div>
+      ))}
+    </div>
+  );
+}

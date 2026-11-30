@@ -6541,9 +6541,74 @@ fn sync_run_on_startup(enable: bool) {
 }
 
 // ── Single-instance guard (Windows) ──────────────────────────────────────────
+/// Named event the running instance waits on. Starting Reiya again signals it,
+/// and the running instance brings its window back (from the tray, minimized, or behind other windows).
+#[cfg(windows)]
+const SHOW_EVENT_NAME: &str = "Local\\ReiyaAccountManager_show_v1\0";
+
+/// Ask an already-running Reiya to show its window. Returns false if no running
+/// instance is listening (e.g. an older Reiya version that predates this signal).
+#[cfg(windows)]
+fn signal_running_instance() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+
+    let name: Vec<u16> = SHOW_EVENT_NAME.encode_utf16().collect();
+    let event = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+    if event.is_null() {
+        return false;
+    }
+    // This new process was started by the user, so it may hand foreground rights
+    // to the running instance; otherwise Windows would only flash its taskbar button.
+    unsafe {
+        AllowSetForegroundWindow(ASFW_ANY);
+        let ok = SetEvent(event) != 0;
+        CloseHandle(event);
+        ok
+    }
+}
+
+/// In the running instance: wait for "show" signals from new launches and restore the main window.
+#[cfg(windows)]
+fn listen_for_show_requests(app: tauri::AppHandle) {
+    use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+
+    let name: Vec<u16> = SHOW_EVENT_NAME.encode_utf16().collect();
+    // Auto-reset event: each signal wakes the listener exactly once.
+    let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
+    if event.is_null() {
+        return;
+    }
+    let event_addr = event as usize; // raw handles aren't Send; pass the address to the thread
+    std::thread::spawn(move || loop {
+        let result = unsafe { WaitForSingleObject(event_addr as *mut std::ffi::c_void, INFINITE) };
+        if result != WAIT_OBJECT_0 {
+            break;
+        }
+        show_main_window(&app);
+    });
+}
+
+/// Bring the main window back: un-hide from the tray, un-minimize, and focus it.
+fn show_main_window(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("main") {
+        let was_hidden = !win.is_visible().unwrap_or(true);
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        if was_hidden {
+            let _ = app.emit("window-restored-from-tray", ());
+        }
+    }
+}
+
 /// Creates a named global mutex. Returns the raw handle so the caller can keep
-/// it alive for the lifetime of the process. If the mutex already exists,
-/// shows a MessageBox and exits immediately.
+/// it alive for the lifetime of the process. If Reiya is already running, asks that
+/// instance to show its window and exits; only an older running version that can't
+/// receive that signal gets the "already running" message.
 #[cfg(windows)]
 fn acquire_single_instance_mutex() -> *mut std::ffi::c_void {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
@@ -6559,6 +6624,9 @@ fn acquire_single_instance_mutex() -> *mut std::ffi::c_void {
     let handle = unsafe { CreateMutexW(std::ptr::null(), 1, mutex_name.as_ptr()) };
 
     if handle.is_null() || unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        if signal_running_instance() {
+            std::process::exit(0);
+        }
         let title: Vec<u16> = "Reiya Account Manager\0".encode_utf16().collect();
         let msg: Vec<u16> =
             "Reiya Account Manager is already running.\0"
@@ -6633,6 +6701,10 @@ pub fn run() {
         .manage(DiscordRpcHolder(Mutex::new(None)))
         .manage(DiscordRpcPage(Arc::new(Mutex::new("Home".to_string()))))
         .setup(|app| {
+            // ── Re-opening Reiya brings back this window instead of a second copy ──
+            #[cfg(windows)]
+            listen_for_show_requests(app.handle().clone());
+
             // ── System tray ───────────────────────────────────────────────
             {
                 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
@@ -6667,19 +6739,13 @@ pub fn run() {
                     .on_menu_event(move |app, event| {
                         let id = event.id().as_ref();
                         if id == "show" {
-                            if let Some(win) = app.get_webview_window("main") {
-                                let _ = win.show();
-                                let _ = win.set_focus();
-                            }
+                            show_main_window(app);
                         } else if id == "quit" {
                             app.exit(0);
                         } else if let Some(uid_str) = id.strip_prefix("launch_") {
                             if let Ok(uid) = uid_str.parse::<i64>() {
                                 let _ = app.emit("tray-account-selected", uid);
-                                if let Some(win) = app.get_webview_window("main") {
-                                    let _ = win.show();
-                                    let _ = win.set_focus();
-                                }
+                                show_main_window(app);
                             }
                         }
                         let _ = app_handle_tray;
@@ -6687,12 +6753,11 @@ pub fn run() {
                     .on_tray_icon_event(|tray, event| {
                         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                             if let Some(win) = tray.app_handle().get_webview_window("main") {
-                                if win.is_visible().unwrap_or(false) {
+                                // Visible and not minimized → hide to tray; otherwise bring it back.
+                                if win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false) {
                                     let _ = win.hide();
                                 } else {
-                                    let _ = win.show();
-                                    let _ = win.set_focus();
-                                    let _ = tray.app_handle().emit("window-restored-from-tray", ());
+                                    show_main_window(tray.app_handle());
                                 }
                             }
                         }
