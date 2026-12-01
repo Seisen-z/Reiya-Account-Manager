@@ -160,6 +160,8 @@ export const AccountSidebar: FC<{
   onClearChecked?: () => void;
   /** Tick every account currently shown. */
   onCheckAll?: (userIds: number[]) => void;
+  /** Drag & drop reorder: move `srcId` to where `targetId` is (same section only). */
+  onReorder?: (srcId: number, targetId: number) => void;
   checkingCookie: Record<number, boolean>;
   healthStatus: Record<number, Health>;
   onCheckCookie: (userId: number) => void;
@@ -171,7 +173,7 @@ export const AccountSidebar: FC<{
 }> = ({
   accounts, loading, accSearch, setAccSearch, accGroups, accGroup, setAccGroup, accFilter, setAccFilter,
   groupedAccounts, activeUserIds, activeGames, launchFeedback, onRetryLaunch, selAccount, multiSelected, onToggleCheck,
-  onClearChecked, onCheckAll,
+  onClearChecked, onCheckAll, onReorder,
   checkingCookie, healthStatus, onCheckCookie, onSelectAccount, onQuickLaunchAccount,
   onAccountContextMenu, onToggleFavorite, setAddMenu,
 }) => {
@@ -182,8 +184,40 @@ export const AccountSidebar: FC<{
   const rest = accFilter === "all" ? visible.filter(a => !a.is_favorite) : visible;
   const anyChecked = multiSelected.size > 0;
 
-  const renderRow = (a: Account) => (
-    <AccountRow key={a.user_id} account={a}
+  const [dragId, setDragId] = useState<number | null>(null);
+  const [overId, setOverId] = useState<number | null>(null);
+  const endDrag = () => { setDragId(null); setOverId(null); };
+  const indexOf = (id: number) => visible.findIndex(a => a.user_id === id);
+  // Only reorder within the same section (Pinned or All accounts)
+  const sameSection = (a: number, b: number) =>
+    visible.find(x => x.user_id === a)?.is_favorite === visible.find(x => x.user_id === b)?.is_favorite;
+
+  const renderRow = (a: Account) => {
+    const canDrag = !!onReorder;
+    const isTarget = dragId !== null && overId === a.user_id && dragId !== a.user_id && sameSection(dragId, a.user_id);
+    const below = isTarget && indexOf(dragId!) < indexOf(a.user_id);
+    return (
+    <div
+      key={a.user_id}
+      draggable={canDrag}
+      onDragStart={e => { setDragId(a.user_id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(a.user_id)); }}
+      onDragOver={e => {
+        if (dragId === null || !sameSection(dragId, a.user_id)) return;
+        e.preventDefault(); e.dataTransfer.dropEffect = "move";
+        if (overId !== a.user_id) setOverId(a.user_id);
+      }}
+      onDrop={e => {
+        e.preventDefault();
+        if (dragId !== null && dragId !== a.user_id && sameSection(dragId, a.user_id)) onReorder?.(dragId, a.user_id);
+        endDrag();
+      }}
+      onDragEnd={endDrag}
+      style={{ position: "relative", opacity: dragId === a.user_id ? 0.4 : 1, cursor: canDrag ? (dragId === a.user_id ? "grabbing" : "grab") : undefined }}
+    >
+      {isTarget && (
+        <div style={{ position: "absolute", left: 14, right: 14, [below ? "bottom" : "top"]: -2, height: 3, borderRadius: 3, background: "var(--accent)", boxShadow: "0 0 8px var(--accent)", zIndex: 5, pointerEvents: "none" }} />
+      )}
+    <AccountRow account={a}
       isActive={activeUserIds.has(a.user_id)}
       activeGame={activeGames?.get(a.user_id)}
       launchState={launchFeedback.get(a.user_id)}
@@ -199,7 +233,9 @@ export const AccountSidebar: FC<{
       onDoubleClick={() => onQuickLaunchAccount(a.user_id)}
       onContextMenu={(e) => onAccountContextMenu(e, a)}
       onToggleFav={() => onToggleFavorite(a.user_id)} />
-  );
+    </div>
+    );
+  };
 
   const chip = (active: boolean): React.CSSProperties => ({
     padding: "4px 10px", borderRadius: 99, cursor: "pointer", fontSize: 10.5, fontWeight: 800, whiteSpace: "nowrap",

@@ -27,6 +27,9 @@ struct Authorization {
     profile_id: String,
     display_name: String,
     expires_at: String,
+    /// "pro" or "business". Missing for licences sold before plans existed (treated as Business).
+    #[serde(default)]
+    plan: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
@@ -370,7 +373,16 @@ async fn authenticate(c: &Credentials, name: &str) -> Result<Authorization, Stri
     serde_json::from_value(v).map_err(|_| "Invalid Premium authorization response".into())
 }
 fn public_status(a: &Authorization) -> Value {
-    json!({"premium":true,"profile_id":a.profile_id,"display_name":a.display_name,"expires_at":a.expires_at})
+    let plan = crate::normalize_plan(true, a.plan.as_deref());
+    json!({"premium":true,"plan":plan,"account_limit":crate::plan_account_limit(plan),"profile_id":a.profile_id,"display_name":a.display_name,"expires_at":a.expires_at})
+}
+/// Cloud backup is part of the Business plan.
+fn require_cloud(a: &Authorization) -> Result<(), String> {
+    if crate::normalize_plan(true, a.plan.as_deref()) == "business" {
+        Ok(())
+    } else {
+        Err("Cloud backup is included with the Business plan. Upgrade to Business to back up your accounts online.".into())
+    }
 }
 #[tauri::command]
 pub async fn premium_activate(key: String, display_name: String) -> Result<Value, String> {
@@ -394,16 +406,23 @@ pub async fn premium_activate(key: String, display_name: String) -> Result<Value
 #[tauri::command]
 pub async fn premium_status() -> Result<Value, String> {
     if !credentials_path().exists() {
-        return Ok(json!({"premium":false,"state":"free"}));
+        return Ok(json!({"premium":false,"state":"free","plan":"free","account_limit":crate::plan_account_limit("free")}));
     }
     let c = load_credentials()?;
-    let state = api(
+    let mut state = api(
         "action=key-status",
         reqwest::Method::POST,
         Some(json!({"key":c.key})),
         None,
     )
     .await?;
+    // Tell the app which plan this is and how many accounts it allows.
+    let premium = state["premium"] == true;
+    let plan = crate::normalize_plan(premium, state["plan"].as_str());
+    if let Some(obj) = state.as_object_mut() {
+        obj.insert("plan".into(), json!(plan));
+        obj.insert("account_limit".into(), json!(crate::plan_account_limit(plan)));
+    }
     Ok(state)
 }
 fn allowed_file(name: &str) -> bool {
@@ -570,6 +589,7 @@ fn decrypt_snapshot(encoded: &str, key: &[u8], profile: &str) -> Result<Snapshot
 pub async fn premium_backup(preferences: BTreeMap<String, String>) -> Result<Value, String> {
     let c = load_credentials()?;
     let a = authenticate(&c, "").await?;
+    require_cloud(&a)?;
     let s = collect(&a.profile_id, preferences)?;
     let bytes = serde_json::to_vec(&s).map_err(|_| "Snapshot serialization failed")?;
     let key = B64.decode(&a.cloud_key).map_err(|_| "Invalid cloud key")?;
@@ -583,6 +603,8 @@ pub async fn premium_backup(preferences: BTreeMap<String, String>) -> Result<Val
 }
 #[tauri::command]
 pub async fn premium_backups() -> Result<Value, String> {
+    // Listing (and restoring) stays available on every Premium plan so nobody is locked
+    // out of backups they already made; only creating new backups requires Business.
     let c = load_credentials()?;
     let a = authenticate(&c, "").await?;
     api("action=backup", reqwest::Method::GET, None, Some(&a.token)).await

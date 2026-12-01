@@ -129,31 +129,105 @@ pub(crate) fn verify_update_signature(digest: &[u8], signature_b64: &str) -> Res
     key.verify(&message, &sig).map_err(|_| "Update signature check failed. The installer was not run.".to_string())
 }
 
+// ── Background updates ─────────────────────────────────────────────────────────
+// 1. `download_update` downloads and verifies the installer while Reiya keeps running,
+//    reporting progress through the "update-progress" event, and records it as pending.
+// 2. `install_pending_update` re-verifies that file and runs it ("Restart Reiya").
+// A downloaded update survives a restart, so the user can install it later.
+
+/// Only one download at a time.
+static UPDATE_DOWNLOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PendingUpdate {
+    version: String,
+    installer: String,
+    sha256: String,
+    signature: String,
+}
+
+fn updates_root() -> std::path::PathBuf { data_dir().join("updates") }
+fn pending_update_path() -> std::path::PathBuf { updates_root().join("pending.json") }
+
+/// A downloaded update that is still newer than this version and whose file still matches.
+fn read_pending_update() -> Option<PendingUpdate> {
+    let text = fs::read_to_string(pending_update_path()).ok()?;
+    let pending: PendingUpdate = serde_json::from_str(&text).ok()?;
+    if !is_release_version(&pending.version) || !version_is_newer(&pending.version, APP_VERSION) {
+        return None;
+    }
+    let bytes = fs::read(&pending.installer).ok()?;
+    let digest = Sha256::digest(&bytes);
+    if hex_lower(&digest) != pending.sha256 || verify_update_signature(&digest, &pending.signature).is_err() {
+        return None;
+    }
+    Some(pending)
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Version of an already-downloaded, verified update waiting to be installed.
+/// Stale or damaged downloads are removed.
 #[tauri::command]
-pub async fn download_and_install_update(app: tauri::AppHandle, url: String) -> Result<(), String> {
+pub fn get_pending_update() -> Option<String> {
+    match read_pending_update() {
+        Some(p) => Some(p.version),
+        None => {
+            if !UPDATE_DOWNLOADING.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = fs::remove_dir_all(updates_root());
+            }
+            None
+        }
+    }
+}
+
+/// Download and verify an update in the background. Progress: "update-progress" events with
+/// phase "downloading" (percent 0–100), then phase "ready".
+#[tauri::command]
+pub async fn download_update(app: tauri::AppHandle, url: String, version: String) -> Result<(), String> {
     use futures_util::StreamExt;
+    use std::sync::atomic::Ordering;
     use tokio::io::AsyncWriteExt;
 
+    if !is_release_version(&version) || !version_is_newer(&version, APP_VERSION) {
+        return Err("This update is not newer than the installed version.".to_string());
+    }
     let installer_url = validate_update_url(&url, ".exe")?;
+    if installer_url.path() != format!("{UPDATE_PATH_PREFIX}reiya-v{version}/ReiyaAccountManager-{version}-setup.exe") {
+        return Err("Update URL does not match the update version.".to_string());
+    }
+    // Already downloaded and still valid: nothing to do.
+    if read_pending_update().is_some_and(|p| p.version == version) {
+        app.emit("update-progress", serde_json::json!({ "downloaded": 0, "total": 0, "percent": 100, "phase": "ready" })).ok();
+        return Ok(());
+    }
+    if UPDATE_DOWNLOADING.swap(true, Ordering::SeqCst) {
+        return Err("An update is already downloading.".to_string());
+    }
+    struct Busy;
+    impl Drop for Busy { fn drop(&mut self) { UPDATE_DOWNLOADING.store(false, Ordering::SeqCst); } }
+    let _busy = Busy;
+
     let sig_url = validate_update_url(&format!("{}.sig", installer_url.as_str()), ".sig")?;
     let client = update_http_client()?;
 
     // Fetch the signature first so an unsigned release is rejected before any download.
     let sig_resp = client.get(sig_url).send().await.map_err(|e| e.to_string())?;
     if !sig_resp.status().is_success() {
-        return Err("This release is not signed, so it was not installed.".to_string());
+        return Err("This release is not signed, so it was not downloaded.".to_string());
     }
     let sig_text = sig_resp.text().await.map_err(|e| e.to_string())?;
     if sig_text.len() > 1024 {
         return Err("Update signature is malformed.".to_string());
     }
 
-    // Private, per-attempt folder under the user's own data dir (not the shared temp dir).
-    let updates_root = data_dir().join("updates");
-    let _ = fs::remove_dir_all(&updates_root);
-    let work_dir = updates_root.join(format!("{:016x}", rand::random::<u64>()));
+    let root = updates_root();
+    let _ = fs::remove_dir_all(&root);
+    let work_dir = root.join(format!("{:016x}", rand::random::<u64>()));
     fs::create_dir_all(&work_dir).map_err(|e| e.to_string())?;
-    let tmp_path = work_dir.join("ReiyaAccountManager-update.exe");
+    let installer_path = work_dir.join(format!("ReiyaAccountManager-{version}-setup.exe"));
     let cleanup = |dir: &Path| { let _ = fs::remove_dir_all(dir); };
 
     let resp = client.get(installer_url).send().await.map_err(|e| { cleanup(&work_dir); e.to_string() })?;
@@ -167,11 +241,10 @@ pub async fn download_and_install_update(app: tauri::AppHandle, url: String) -> 
         return Err("Update file is unexpectedly large.".to_string());
     }
     let mut downloaded: u64 = 0;
+    let mut last_percent = u32::MAX;
     let mut hasher = Sha256::new();
     let mut stream = resp.bytes_stream();
-    let mut file = tokio::fs::File::create(&tmp_path).await.map_err(|e| e.to_string())?;
-
-    // Phase 1 — Download (0 → 85%)
+    let mut file = tokio::fs::File::create(&installer_path).await.map_err(|e| { cleanup(&work_dir); e.to_string() })?;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| { cleanup(&work_dir); e.to_string() })?;
         downloaded += chunk.len() as u64;
@@ -182,60 +255,60 @@ pub async fn download_and_install_update(app: tauri::AppHandle, url: String) -> 
         }
         hasher.update(&chunk);
         file.write_all(&chunk).await.map_err(|e| { cleanup(&work_dir); e.to_string() })?;
-        let percent = (downloaded * 85).checked_div(total).unwrap_or(0) as u32;
-        app.emit("update-progress", serde_json::json!({
-            "downloaded": downloaded,
-            "total":      total,
-            "percent":    percent,
-            "phase":      "downloading",
-        })).ok();
+        let percent = (downloaded * 100).checked_div(total).unwrap_or(0).min(99) as u32;
+        if percent != last_percent {
+            last_percent = percent;
+            app.emit("update-progress", serde_json::json!({
+                "downloaded": downloaded, "total": total, "percent": percent, "phase": "downloading",
+            })).ok();
+        }
     }
-    file.flush().await.map_err(|e| e.to_string())?;
+    file.flush().await.map_err(|e| { cleanup(&work_dir); e.to_string() })?;
     drop(file);
 
-    // Verify before anything is executed.
     let digest = hasher.finalize();
     if let Err(e) = verify_update_signature(&digest, &sig_text) {
         cleanup(&work_dir);
         return Err(e);
     }
+    let pending = PendingUpdate {
+        version: version.clone(),
+        installer: installer_path.to_string_lossy().into_owned(),
+        sha256: hex_lower(&digest),
+        signature: sig_text.trim().to_string(),
+    };
+    let json = serde_json::to_string(&pending).map_err(|e| e.to_string())?;
+    fs::write(pending_update_path(), json).map_err(|e| { cleanup(&work_dir); e.to_string() })?;
 
-    // Phase 2 — Installing (85 → 99%, animated)
-    for p in 85u32..=99 {
-        app.emit("update-progress", serde_json::json!({
-            "downloaded": total,
-            "total":      total,
-            "percent":    p,
-            "phase":      "installing",
-        })).ok();
-        tokio::time::sleep(tokio::time::Duration::from_millis(60)).await;
-    }
+    app.emit("update-progress", serde_json::json!({
+        "downloaded": downloaded, "total": total, "percent": 100, "phase": "ready",
+    })).ok();
+    Ok(())
+}
 
+/// Install the downloaded update: re-verify the file, start the silent installer, and exit.
+/// The installer reopens Reiya on the new version.
+#[tauri::command]
+pub fn install_pending_update() -> Result<(), String> {
+    let pending = read_pending_update()
+        .ok_or_else(|| "The downloaded update is missing or damaged. Please download it again.".to_string())?;
+    let installer = std::path::PathBuf::from(&pending.installer);
+    let work_dir = installer.parent().ok_or_else(|| "Invalid update location.".to_string())?.to_path_buf();
     let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let failed_marker = data_dir().join("update_failed.txt");
 
     // The NSIS installer starts the installed executable with /R, even when the
     // update changes its filename. On failure, reopen the previous executable.
     let script = format!(
-        "@echo off\r\ntimeout /t 3 /nobreak >nul\r\nstart /wait \"\" \"{tmp}\" /S /R\r\nif errorlevel 1 (\r\n  echo Installer exited with code %errorlevel%>\"{marker}\"\r\n  if exist \"{exe}\" start \"\" \"{exe}\"\r\n) else (\r\n  del \"{marker}\" >nul 2>&1\r\n)\r\ndel \"%~0\"\r\n",
-        tmp = tmp_path.display(),
+        "@echo off\r\ntimeout /t 2 /nobreak >nul\r\nstart /wait \"\" \"{tmp}\" /S /R\r\nif errorlevel 1 (\r\n  echo Installer exited with code %errorlevel%>\"{marker}\"\r\n  if exist \"{exe}\" start \"\" \"{exe}\"\r\n) else (\r\n  del \"{marker}\" >nul 2>&1\r\n  del \"{pending}\" >nul 2>&1\r\n)\r\ndel \"%~0\"\r\n",
+        tmp = installer.display(),
         marker = failed_marker.display(),
         exe = current_exe.display(),
+        pending = pending_update_path().display(),
     );
     let script_path = work_dir.join("reiya_updater.bat");
-    std::fs::write(&script_path, &script).map_err(|e| e.to_string())?;
+    fs::write(&script_path, &script).map_err(|e| e.to_string())?;
 
-    // Phase 3 — Done (100%)
-    app.emit("update-progress", serde_json::json!({
-        "downloaded": total,
-        "total":      total,
-        "percent":    100,
-        "phase":      "done",
-    })).ok();
-
-    tokio::time::sleep(tokio::time::Duration::from_millis(1200)).await;
-
-    // Spawn helper hidden, then exit so installer can replace our binary
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -253,7 +326,7 @@ pub async fn download_and_install_update(app: tauri::AppHandle, url: String) -> 
 pub fn get_app_version() -> String { APP_VERSION.to_string() }
 
 /// Checks whether the previous update attempt's silent install failed
-/// (see `download_and_install_update`'s helper script). Returns the
+/// (see `install_pending_update`'s helper script). Returns the
 /// installer's error detail and clears the marker so it's only reported once.
 #[tauri::command]
 pub fn take_update_failure_marker() -> Option<String> {

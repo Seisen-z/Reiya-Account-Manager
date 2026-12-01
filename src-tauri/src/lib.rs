@@ -518,43 +518,76 @@ pub struct SessionRecord {
 // ── Storage helpers ───────────────────────────────────────────────────────────
 static ACCOUNTS_IO: Mutex<()> = Mutex::new(());
 
-const FREE_ACCOUNT_LIMIT: usize = 15;
+// Account limits per plan. Existing accounts are never removed; limits only stop adding more.
+const FREE_ACCOUNT_LIMIT: usize = 10;
+const PRO_ACCOUNT_LIMIT: usize = 25;
+const BUSINESS_ACCOUNT_LIMIT: usize = 50;
+
+/// Premium plan name from the server ("pro" or "business"). Premium without a plan
+/// (licences sold before plans existed) counts as Business.
+pub(crate) fn normalize_plan(premium: bool, plan: Option<&str>) -> &'static str {
+    if !premium { return "free"; }
+    match plan.map(|p| p.trim().to_ascii_lowercase()) {
+        Some(p) if p == "pro" => "pro",
+        _ => "business",
+    }
+}
+
+pub(crate) fn plan_account_limit(plan: &str) -> usize {
+    match plan {
+        "pro" => PRO_ACCOUNT_LIMIT,
+        "business" => BUSINESS_ACCOUNT_LIMIT,
+        _ => FREE_ACCOUNT_LIMIT,
+    }
+}
 
 #[tauri::command]
 fn get_free_account_limit() -> usize {
     FREE_ACCOUNT_LIMIT
 }
 
-fn exceeds_free_account_limit(existing: impl Iterator<Item = i64>, incoming: &[i64]) -> bool {
+/// Adding `incoming` grows the saved account list past `limit`.
+fn exceeds_account_limit(existing: impl Iterator<Item = i64>, incoming: &[i64], limit: usize) -> bool {
     let mut ids: std::collections::HashSet<_> = existing.collect();
     let previous = ids.len();
     ids.extend(incoming.iter().copied());
-    ids.len() > previous && ids.len() > FREE_ACCOUNT_LIMIT
+    ids.len() > previous && ids.len() > limit
 }
 
+/// `entitlement` caches the account limit of the user's plan (or why it couldn't be checked)
+/// so a bulk import only asks the server once.
 async fn with_account_capacity<T>(
     incoming: &[i64],
-    entitlement: &mut Option<Result<(), String>>,
+    entitlement: &mut Option<Result<usize, String>>,
     edit: impl FnOnce(Vec<StoredAccount>) -> Result<T, String>,
 ) -> Result<T, String> {
     loop {
         {
             let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
             let accounts = read_stored_for_write_unlocked()?;
-            if !exceeds_free_account_limit(accounts.iter().map(|a| a.user_id), incoming) {
+            if !exceeds_account_limit(accounts.iter().map(|a| a.user_id), incoming, FREE_ACCOUNT_LIMIT) {
                 return edit(accounts);
             }
             if let Some(access) = entitlement.as_ref() {
-                access.clone()?;
+                let limit = access.clone()?;
+                if exceeds_account_limit(accounts.iter().map(|a| a.user_id), incoming, limit) {
+                    return Err(if limit >= BUSINESS_ACCOUNT_LIMIT {
+                        format!("Business plan account limit reached. Business holds up to {limit} accounts.")
+                    } else {
+                        format!("Pro plan account limit reached. Upgrade to Business to add more than {limit} accounts.")
+                    });
+                }
                 return edit(accounts);
             }
         }
         // Re-read under the same lock before committing. The account list may
         // change while the network request is in flight.
         *entitlement = Some(match premium::premium_status().await {
-            Ok(status) if status["premium"] == true => Ok(()),
+            Ok(status) if status["premium"] == true => {
+                Ok(plan_account_limit(normalize_plan(true, status["plan"].as_str())))
+            }
             Ok(_) => Err(format!(
-                "Free plan account limit reached. Activate Reiya Premium to add more than {FREE_ACCOUNT_LIMIT} accounts."
+                "Free plan account limit reached. Upgrade to Pro or Business to add more than {FREE_ACCOUNT_LIMIT} accounts."
             )),
             Err(_) => Err(format!(
                 "Could not verify Reiya Premium. Try again online to add more than {FREE_ACCOUNT_LIMIT} accounts."
@@ -562,7 +595,6 @@ async fn with_account_capacity<T>(
         });
     }
 }
-
 
 fn read_stored_for_write_unlocked() -> Result<Vec<StoredAccount>, String> {
     // An unreadable file cannot be treated as an empty account list.
@@ -1058,7 +1090,7 @@ async fn store_validated_account(
     user: RbxAuthUser,
     cookie: String,
     bulk: bool,
-    entitlement: &mut Option<Result<(), String>>,
+    entitlement: &mut Option<Result<usize, String>>,
 ) -> Result<AccountDto, String> {
     let user_id = user.id;
     let avatar_url = fetch_avatar_url(user_id).await;
@@ -7093,7 +7125,9 @@ pub fn run() {
             backup::commit_account_import,
             backup::discard_account_import,
             updater::check_for_update,
-            updater::download_and_install_update,
+            updater::download_update,
+            updater::get_pending_update,
+            updater::install_pending_update,
             updater::get_app_version,
             updater::take_update_failure_marker,
             edit_account,
@@ -7138,16 +7172,31 @@ pub fn run() {
 mod tests {
 
     #[test]
-    fn free_account_capacity_counts_only_new_user_ids() {
-        use super::exceeds_free_account_limit;
+    fn account_capacity_counts_only_new_user_ids() {
+        use super::{exceeds_account_limit, FREE_ACCOUNT_LIMIT};
+        let limit = FREE_ACCOUNT_LIMIT; // 10
 
-        assert!(!exceeds_free_account_limit(1..15, &[15, 15]));
-        assert!(exceeds_free_account_limit(1..15, &[15, 16]));
-        assert!(exceeds_free_account_limit(1..=15, &[16]));
-        assert!(!exceeds_free_account_limit(1..=15, &[3, 3]));
-        assert!(!exceeds_free_account_limit(1..=18, &[3, 8]));
-        assert!(exceeds_free_account_limit(1..=18, &[19]));
-        assert!(!exceeds_free_account_limit((1..15).chain([1, 2]), &[15]));
+        assert!(!exceeds_account_limit(1..10, &[10, 10], limit));
+        assert!(exceeds_account_limit(1..10, &[10, 11], limit));
+        assert!(exceeds_account_limit(1..=10, &[11], limit));
+        assert!(!exceeds_account_limit(1..=10, &[3, 3], limit));
+        // Already over the limit (e.g. after the Free limit dropped): existing accounts stay, no new ones
+        assert!(!exceeds_account_limit(1..=15, &[3, 8], limit));
+        assert!(exceeds_account_limit(1..=15, &[16], limit));
+        assert!(!exceeds_account_limit((1..10).chain([1, 2]), &[10], limit));
+    }
+
+    #[test]
+    fn plans_have_the_right_account_limits() {
+        use super::{normalize_plan, plan_account_limit};
+
+        assert_eq!(plan_account_limit(normalize_plan(false, Some("business"))), 10);
+        assert_eq!(plan_account_limit(normalize_plan(true, Some("pro"))), 25);
+        assert_eq!(plan_account_limit(normalize_plan(true, Some(" PRO "))), 25);
+        assert_eq!(plan_account_limit(normalize_plan(true, Some("business"))), 50);
+        // Premium sold before plans existed (no plan from the server) counts as Business
+        assert_eq!(plan_account_limit(normalize_plan(true, None)), 50);
+        assert_eq!(plan_account_limit(normalize_plan(true, Some("unknown"))), 50);
     }
 
     use super::*;

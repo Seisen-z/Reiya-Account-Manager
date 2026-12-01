@@ -40,6 +40,22 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.2.4", date: "2026-12-01", title: "New plans, a new sidebar and background updates",
+    changes: [
+      { kind: "new", text: "New plans: Free holds 10 accounts, Pro (€4.99/month) holds 25, and Business (€9.99/month) holds 50 with encrypted cloud backup. Accounts you already have are never removed." },
+      { kind: "new", text: "Redesigned Premium page: compare plans side by side and pick one in a click." },
+      { kind: "new", text: "New sidebar with grouped pages. Collapse it into a slim icon bar with the button or Ctrl+B." },
+      { kind: "new", text: "Drag and drop accounts on Home to put them in your own order. The order is shared with the Accounts page." },
+      { kind: "new", text: "Updates now download in the background while you keep using Reiya. A card above Support Reiya shows live progress from 1% to 100%." },
+      { kind: "new", text: "When an update is ready, press Restart Reiya to install it in a few seconds. If you restart later, the downloaded update is kept and waiting." },
+      { kind: "improved", text: "Redesigned Utilities: tabs for Pinned, Recent and History, live servers with player bars, and sorting by players or ping." },
+      { kind: "improved", text: "Reiya checks for updates every hour while it's open, not only when it starts." },
+      { kind: "improved", text: "No more full-screen update screen blocking the app." },
+      { kind: "fixed", text: "If an update fails, the card explains what happened and offers Try again." },
+      { kind: "fixed", text: "Updated React Router to fix a security issue." },
+    ],
+  },
+  {
     version: "1.2.3", date: "2026-12-01", title: "Smoother updates, a new welcome tour and one-click reopening",
     changes: [
       { kind: "new", text: "Opening Reiya while it's already running now brings the existing window back, even from the tray, instead of showing an \"already running\" message." },

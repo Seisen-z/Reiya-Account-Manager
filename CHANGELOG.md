@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.2.4 - 2026-12-01
+
+### Added
+- New plans: Free holds 10 accounts, Pro (€4.99/month) holds 25, and Business (€9.99/month) holds 50 with encrypted cloud backup. Accounts you already have are never removed.
+- Redesigned Premium page: compare plans side by side and pick one in a click.
+- New sidebar with grouped pages. Collapse it into a slim icon bar with the button or Ctrl+B.
+- Drag and drop accounts on Home to put them in your own order. The order is shared with the Accounts page.
+- Updates now download in the background while you keep using Reiya. A card above Support Reiya shows live progress from 1% to 100%.
+- When an update is ready, press Restart Reiya to install it in a few seconds. If you restart later, the downloaded update is kept and waiting.
+
+### Improved
+- Redesigned Utilities: tabs for Pinned, Recent and History, live servers with player bars, and sorting by players or ping.
+- Reiya checks for updates every hour while it's open, not only when it starts.
+- No more full-screen update screen blocking the app.
+
+### Fixed
+- If an update fails, the card explains what happened and offers Try again.
+- Updated React Router to fix a security issue.
+
 ## v1.2.3 - 2026-12-01
 
 ### Added

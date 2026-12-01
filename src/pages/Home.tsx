@@ -728,9 +728,19 @@ export default function Home() {
     if (accGroup !== null && !accGroups.includes(accGroup)) setAccGroup(null);
   }, [accGroups, accGroup]);
 
+  // Your own account order (drag & drop). Shared with the Accounts page's "my order" sort.
+  const [accountOrder, setAccountOrder] = useState<number[]>(() => {
+    try { const v = JSON.parse(localStorage.getItem("reiya_account_order") || "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
+  });
+  const byAccountOrder = useCallback((list: Account[]) => {
+    const pos = new Map(accountOrder.map((id, i) => [id, i]));
+    // Accounts not in the saved order keep their place after the ordered ones (stable sort)
+    return [...list].sort((a, b) => (pos.get(a.user_id) ?? Infinity) - (pos.get(b.user_id) ?? Infinity));
+  }, [accountOrder]);
+
   const groupedAccounts = useMemo(() => {
     const q = accSearch.toLowerCase();
-    const filtered = accounts.filter(acc => {
+    const filtered = byAccountOrder(accounts).filter(acc => {
       const matchSearch = !q || acc.username.toLowerCase().includes(q) || (acc.display_name || "").toLowerCase().includes(q);
       const matchFilter = accFilter === "all" || (accFilter === "valid" && acc.cookie_status === "Valid") || (accFilter === "favorites" && acc.is_favorite);
       const matchGroup = accGroup === null || (acc.group?.trim() || "") === accGroup;
@@ -741,7 +751,20 @@ export default function Home() {
       ? [...filtered.filter(a => a.is_favorite), ...filtered.filter(a => !a.is_favorite)]
       : filtered;
     return [["", ordered]] as [string, Account[]][];
-  }, [accounts, accSearch, accFilter, accGroup]);
+  }, [accounts, accSearch, accFilter, accGroup, byAccountOrder]);
+
+  /** Drag & drop: move `srcId` to where `targetId` is, and remember the order. */
+  const moveAccount = useCallback((srcId: number, targetId: number) => {
+    if (srcId === targetId) return;
+    const base = byAccountOrder(accounts).map(a => a.user_id);
+    const from = base.indexOf(srcId);
+    const to = base.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    base.splice(from, 1);
+    base.splice(to, 0, srcId);
+    setAccountOrder(base);
+    try { localStorage.setItem("reiya_account_order", JSON.stringify(base)); } catch { /* ignore */ }
+  }, [accounts, byAccountOrder]);
 
   // Feature 5: Keep selAccountRef up to date
   useEffect(() => { selAccountRef.current = selAccount; }, [selAccount]);
@@ -1367,6 +1390,7 @@ export default function Home() {
         activeUserIds={activeUserIds}
         activeGames={activeGames}
         onClearChecked={() => setMultiSelected(new Set())}
+        onReorder={moveAccount}
         onCheckAll={ids => setMultiSelected(new Set(ids))}
         launchFeedback={launchFeedback}
         onRetryLaunch={id => void retryLaunch(id)}

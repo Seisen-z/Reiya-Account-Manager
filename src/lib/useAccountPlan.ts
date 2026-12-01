@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
+export type PlanId = "free" | "pro" | "business";
+
+/** Plan details shown in the app. The backend enforces the account limits. */
+export const PLANS: Record<PlanId, { name: string; accounts: number; cloud: boolean; price: string | null }> = {
+  free:     { name: "Free",     accounts: 10, cloud: false, price: null },
+  pro:      { name: "Pro",      accounts: 25, cloud: false, price: "€4.99" },
+  business: { name: "Business", accounts: 50, cloud: true,  price: "€9.99" },
+};
+
 export function useFreeAccountLimit() {
   const [limit, setLimit] = useState<number | null>(null);
   useEffect(() => {
@@ -13,9 +22,15 @@ export function useFreeAccountLimit() {
   return limit;
 }
 
+/**
+ * The user's plan and how many accounts it allows.
+ * `premium`/`plan` are null while unknown (not checked yet, or offline).
+ */
 export function useAccountPlan() {
-  const limit = useFreeAccountLimit();
+  const freeLimit = useFreeAccountLimit();
   const [premium, setPremium] = useState<boolean | null>(null);
+  const [plan, setPlan] = useState<PlanId | null>(null);
+  const [planLimit, setPlanLimit] = useState<number | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -24,10 +39,14 @@ export function useAccountPlan() {
       if (pending) return;
       pending = true;
       try {
-        const status = await invoke<{ premium: boolean }>("premium_status");
-        if (current) setPremium(status.premium);
+        const status = await invoke<{ premium: boolean; plan?: string; account_limit?: number }>("premium_status");
+        if (!current) return;
+        setPremium(status.premium);
+        const p: PlanId = status.plan === "pro" || status.plan === "business" ? status.plan : status.premium ? "business" : "free";
+        setPlan(p);
+        setPlanLimit(Number.isSafeInteger(status.account_limit) && (status.account_limit ?? 0) > 0 ? status.account_limit! : PLANS[p].accounts);
       } catch {
-        if (current) setPremium(null);
+        if (current) { setPremium(null); setPlan(null); setPlanLimit(null); }
       } finally {
         pending = false;
       }
@@ -43,5 +62,6 @@ export function useAccountPlan() {
     };
   }, []);
 
-  return { limit, premium };
+  // `limit` is the account limit that applies right now (the Free limit until the plan is known).
+  return { limit: planLimit ?? freeLimit, premium, plan };
 }

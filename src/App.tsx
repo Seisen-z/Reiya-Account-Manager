@@ -17,13 +17,12 @@ import PremiumAutoBackup from "./components/PremiumAutoBackup";
 const Changelog = lazy(() => import("./pages/Changelog"));
 import LaunchProgress from "./pages/LaunchProgress";
 import Onboarding    from "./pages/Onboarding";
-import UpdatePrompt  from "./pages/UpdatePrompt";
 import AppLock       from "./pages/AppLock";
 import SecuritySetup from "./pages/SecuritySetup";
 import VaultUnlock   from "./pages/VaultUnlock";
 import { BootstrapperProvider } from "./context/BootstrapperContext";
 import { SavedGamesProvider } from "./context/SavedGamesContext";
-import { UpdateProvider, useUpdate } from "./context/UpdateContext";
+import { UpdateProvider } from "./context/UpdateContext";
 import { useLanguage } from "./context/LanguageContext";
 
 const PAGE_LABELS: Record<string, string> = {
@@ -84,7 +83,6 @@ function AppContent() {
 }
 
 function AppInner() {
-  const { updateInfo } = useUpdate();
   const { t, setLanguage } = useLanguage();
   const { hydrateTheme } = useTheme();
   const [ready, setReady] = useState(false);
@@ -171,8 +169,7 @@ function AppInner() {
         <ConfirmProvider>
           {needsVaultUnlock && <VaultUnlock onUnlocked={() => setVaultUnlocked(true)} />}
           {!needsVaultUnlock && locked && <AppLock onUnlocked={() => setLocked(false)} />}
-          {!needsVaultUnlock && updateInfo && <UpdatePrompt info={updateInfo} />}
-          {!needsVaultUnlock && !updateInfo && !securitySetupDone && (
+          {!needsVaultUnlock && !securitySetupDone && (
             <SecuritySetup onDone={(mode) => {
               setSecurityMode(mode);
               setVaultUnlocked(true);
@@ -180,7 +177,7 @@ function AppInner() {
               localStorage.setItem("reiya_security_setup_v1", "done");
             }} />
           )}
-          {!needsVaultUnlock && !updateInfo && securitySetupDone && !onboardingDone && (
+          {!needsVaultUnlock && securitySetupDone && !onboardingDone && (
             <Onboarding onDone={() => setOnboardingDone(true)} />
           )}
           {!needsVaultUnlock && <AppContent />}

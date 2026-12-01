@@ -40,7 +40,7 @@ export const AccountsHeaderBar: FC<{
   t: (key: string) => string;
   totalCount: number;
   usedSlots: number;
-  slotPlan: { limit: number | null; premium: boolean | null };
+  slotPlan: { limit: number | null; premium: boolean | null; plan?: import("../lib/useAccountPlan").PlanId | null };
   validCount: number;
   favCount: number;
   online: number;

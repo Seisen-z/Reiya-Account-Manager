@@ -5,34 +5,34 @@ import { useUpdate } from "../context/UpdateContext";
 import { useLanguage } from "../context/LanguageContext";
 import RateBanner from "./RateBanner";
 import { KofiButton, KofiIcon } from "./KofiButton";
+import { UpdateCard } from "./UpdateCard";
+import Tooltip from "./ui/Tooltip";
 import { KOFI_URL } from "../lib/links";
 
 interface RatingStats { average: number; count: number; }
 
 const NAV_GROUPS = [
-  [
+  { label: "nav_group_play", items: [
     { to: "/",             id: "home",         Icon: IcHome },
     { to: "/accounts",     id: "accounts",     Icon: IcAccounts },
-  ],
-  [
+  ] },
+  { label: "nav_group_tools", items: [
     { to: "/hub",          id: "hub",          Icon: IcHub },
     { to: "/bootstrapper", id: "bootstrapper", Icon: IcBootstrapper },
     { to: "/utilities",    id: "utilities",    Icon: IcGrid },
-  ],
-  [
-    { to: "/premium", id: "premium", Icon: IcPremium },
+  ] },
+  { label: "nav_group_you", items: [
+    { to: "/premium",      id: "premium",      Icon: IcPremium },
     { to: "/theme",        id: "theme",        Icon: IcTheme },
     { to: "/settings",     id: "settings",     Icon: IcSettings },
-  ],
-  [
     { to: "/changelog",    id: "changelog",    Icon: IcChangelog },
-  ],
+  ] },
 ];
 
 export default function Sidebar() {
-  const { updateInfo, currentVersion, checking, openUpdateModal } = useUpdate();
+  const { currentVersion, checking, status, targetVersion } = useUpdate();
   const { t } = useLanguage();
-  const hasUpdate = !!updateInfo;
+  const hasUpdate = status !== "idle" && !!targetVersion;
   const displayVersion = currentVersion ? `v${currentVersion}` : "v1.0.0";
 
   const [ratingStats, setRatingStats] = useState<RatingStats | null>(null);
@@ -68,58 +68,126 @@ export default function Sidebar() {
     return () => { cancelled = true; clearInterval(id); };
   }, []);
 
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem("reiya_sidebar_collapsed") === "true"; } catch { return false; }
+  });
+  const toggle = () => setCollapsed(c => {
+    try { localStorage.setItem("reiya_sidebar_collapsed", String(!c)); } catch { /* ignore */ }
+    return !c;
+  });
+  // Ctrl+B toggles the sidebar (not while typing)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); toggle(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const label = (id: string) => (id === "premium" ? "Premium" : t(id));
+
+  // ── Collapsed: floating rounded icon rail ──
+  if (collapsed) {
+    return (
+      <aside className="app-sidebar app-sidebar--rail" style={{
+        width: 76, flexShrink: 0, background: "var(--bg)",
+        display: "flex", flexDirection: "column", alignItems: "center", padding: "14px 0", overflow: "hidden",
+        transition: "width .2s ease",
+      }}>
+        <img src="/logo.png" alt="Reiya" style={{ width: 34, height: 34, objectFit: "contain", filter: "var(--logo-filter)", marginBottom: 12 }} />
+        <nav aria-label="Main" className="sb-rail" style={{
+          display: "flex", flexDirection: "column", alignItems: "center", gap: 4, padding: 8,
+          borderRadius: 22, background: "var(--surface)", border: "1px solid var(--border)",
+          boxShadow: "0 10px 30px rgba(0,0,0,0.35)", overflowY: "auto", maxHeight: "100%",
+        }}>
+          {NAV_GROUPS.map((group, gi) => (
+            <div key={gi} style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "center" }}>
+              {gi > 0 && <div style={{ width: 22, height: 1, background: "var(--border)", margin: "4px 0" }} />}
+              {group.items.map(({ to, id, Icon }) => (
+                <Tooltip key={to} content={label(id)} position="right">
+                  <NavLink
+                    to={to}
+                    end={to === "/"}
+                    aria-label={label(id)}
+                    className={({ isActive }) => `sb-rail-item${isActive ? " active" : ""}`}
+                  >
+                    <Icon />
+                  </NavLink>
+                </Tooltip>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <div style={{ flex: 1, minHeight: 10 }} />
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
+          <RailUpdateIndicator onClick={toggle} />
+          <Tooltip content={t("kofi_sidebar")} position="right">
+            <a href={KOFI_URL} target="_blank" rel="noopener noreferrer" aria-label={t("kofi_sidebar")} className="sb-rail-item" style={{ color: "#FF5E5B" }}>
+              <KofiIcon size={16} />
+            </a>
+          </Tooltip>
+          <Tooltip content={`${t("sb_expand")} (Ctrl+B)`} position="right">
+            <button onClick={toggle} aria-label={t("sb_expand")} className="sb-rail-item"><IcChevron dir="right" /></button>
+          </Tooltip>
+        </div>
+      </aside>
+    );
+  }
+
+  // ── Expanded ──
   return (
     <aside className="app-sidebar" style={{
-      width: 210,
+      width: 228,
       flexShrink: 0,
       background: "var(--surface)",
       borderRight: "1px solid var(--border)",
       display: "flex",
       flexDirection: "column",
-      padding: "20px 12px",
-      gap: 4,
+      padding: "16px 12px 14px",
+      gap: 2,
+      overflow: "hidden",
     }}>
-      {/* Brand */}
-      <div style={{ padding: "0 8px 20px" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <img
-            src="/logo.png"
-            alt="Reiya Logo"
-            style={{
-              width: 40,
-              height: 40,
-              objectFit: "contain",
-              filter: "var(--logo-filter)",
-            }}
-          />
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 14, color: "var(--t1)", lineHeight: 1 }}>Reiya</div>
-            <div style={{ fontSize: 10, color: "var(--t3)", marginTop: 2 }}>{t("accounts_manager_title")}</div>
-          </div>
+      {/* Brand + collapse */}
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "0 4px 14px" }}>
+        <img src="/logo.png" alt="Reiya Logo" style={{ width: 36, height: 36, objectFit: "contain", filter: "var(--logo-filter)" }} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 900, fontSize: 15, color: "var(--t1)", lineHeight: 1, letterSpacing: "-0.2px" }}>Reiya</div>
+          <div style={{ fontSize: 10, color: "var(--t3)", marginTop: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{t("accounts_manager_title")}</div>
         </div>
+        <Tooltip content={`${t("sb_collapse")} (Ctrl+B)`} position="bottom">
+          <button onClick={toggle} aria-label={t("sb_collapse")} className="sb-icon-btn"><IcChevron dir="left" /></button>
+        </Tooltip>
       </div>
 
-      <div className="divider" style={{ marginBottom: 12 }} />
-
-      {NAV_GROUPS.map((group, i) => (
-        <div key={i} style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: i > 0 ? 8 : 0 }}>
-          {group.map(({ to, id, Icon }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={to === "/"}
-              className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
-            >
-              <span className="nav-icon"><Icon /></span>
-              {id === "premium" ? "Premium" : t(id)}
-            </NavLink>
-          ))}
-          {i < NAV_GROUPS.length - 1 && <div className="divider" style={{ margin: "8px 6px 0" }} />}
-        </div>
-      ))}
+      {/* Navigation */}
+      <nav aria-label="Main" className="scroll" style={{ display: "flex", flexDirection: "column", gap: 2, overflowY: "auto", minHeight: 0 }}>
+        {NAV_GROUPS.map((group, gi) => (
+          <div key={gi} style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: gi > 0 ? 12 : 0 }}>
+            <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.12em", color: "var(--t3)", padding: "0 12px 4px", textTransform: "uppercase" }}>
+              {t(group.label)}
+            </div>
+            {group.items.map(({ to, id, Icon }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={to === "/"}
+                className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
+              >
+                <span className="nav-icon"><Icon /></span>
+                {label(id)}
+              </NavLink>
+            ))}
+          </div>
+        ))}
+      </nav>
 
       {/* Spacer */}
-      <div style={{ flex: 1 }} />
+      <div style={{ flex: 1, minHeight: 12 }} />
+
+      {/* Update progress (only while an update is available/downloading/ready) */}
+      <UpdateCard />
 
       {/* Support */}
       <KofiButton />
@@ -165,25 +233,9 @@ export default function Sidebar() {
           </div>
         </div>
         {hasUpdate ? (
-          <button
-            onClick={openUpdateModal}
-            title={`Update to v${updateInfo!.version}`}
-            style={{
-              fontSize: 9, padding: "3px 9px",
-              background: "rgba(251,146,60,0.15)",
-              color: "#fb923c",
-              border: "1px solid rgba(251,146,60,0.35)",
-              borderRadius: 6,
-              cursor: "pointer",
-              fontWeight: 700,
-              animation: "pulse 2s ease-in-out infinite",
-              transition: "filter .12s",
-            }}
-            onMouseEnter={e => { e.currentTarget.style.filter = "brightness(1.2)"; }}
-            onMouseLeave={e => { e.currentTarget.style.filter = "none"; }}
-          >
-            ↑ v{updateInfo!.version}
-          </button>
+          <span style={{ fontSize: 9, padding: "2px 7px", borderRadius: 6, fontWeight: 800, color: "#fb923c", background: "rgba(251,146,60,0.15)", border: "1px solid rgba(251,146,60,0.35)" }}>
+            ↑ v{targetVersion}
+          </span>
         ) : (
           <span className="chip chip-green" style={{ fontSize: 9, padding: "2px 7px" }}>●  {t("live")}</span>
         )}
@@ -209,6 +261,45 @@ export default function Sidebar() {
         </div>
       )}
     </aside>
+  );
+}
+
+/** Collapsed rail: a ring showing update progress (or a dot when ready). Click expands the sidebar. */
+function RailUpdateIndicator({ onClick }: { onClick: () => void }) {
+  const { t } = useLanguage();
+  const { status, progress, targetVersion } = useUpdate();
+  if (status === "idle") return null;
+  const ready = status === "ready" || status === "installing";
+  const failed = status === "error";
+  const color = ready ? "#22C55E" : failed ? "#F87171" : "#60A5FA";
+  const pct = ready ? 100 : Math.max(0, Math.min(100, progress.percent));
+  const r = 13, c = 2 * Math.PI * r;
+  const tip = ready ? t("updc_ready").replace("{v}", targetVersion)
+    : failed ? t("updc_failed")
+    : `${t("updc_available").replace("{v}", targetVersion)} · ${Math.round(pct)}%`;
+  return (
+    <Tooltip content={tip} position="right">
+      <button onClick={onClick} aria-label={tip} className="sb-rail-item" style={{ position: "relative" }}>
+        <svg width="32" height="32" viewBox="0 0 32 32" style={{ position: "absolute", inset: 0, margin: "auto" }}>
+          <circle cx="16" cy="16" r={r} fill="none" stroke="var(--border)" strokeWidth="3" />
+          <circle cx="16" cy="16" r={r} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round"
+            strokeDasharray={c} strokeDashoffset={c * (1 - pct / 100)} transform="rotate(-90 16 16)" style={{ transition: "stroke-dashoffset .3s" }} />
+        </svg>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+          {ready ? <polyline points="20 6 9 17 4 12" /> : failed ? <><line x1="12" y1="7" x2="12" y2="13" /><line x1="12" y1="17" x2="12" y2="17" /></> : <><line x1="12" y1="5" x2="12" y2="19" /><polyline points="19 12 12 19 5 12" /></>}
+        </svg>
+      </button>
+    </Tooltip>
+  );
+}
+
+function IcChevron({ dir }: { dir: "left" | "right" }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <line x1="9" y1="4" x2="9" y2="20" />
+      {dir === "left" ? <polyline points="16 10 13 12 16 14" /> : <polyline points="13 10 16 12 13 14" />}
+    </svg>
   );
 }
 
