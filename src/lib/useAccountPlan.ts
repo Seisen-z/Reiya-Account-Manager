@@ -10,6 +10,20 @@ export const PLANS: Record<PlanId, { name: string; accounts: number; cloud: bool
   business: { name: "Business", accounts: 50, cloud: true,  price: "€9.99" },
 };
 
+/**
+ * Whether the plan has no free account slots left, and the tooltip that explains it.
+ * `t` is the translator; the message suggests upgrading unless the plan is already Business.
+ */
+export function accountSlotsFull(
+  used: number, limit: number | null, plan: PlanId | null | undefined, t: (key: string) => string,
+): { full: boolean; reason: string } {
+  const full = limit !== null && used >= limit;
+  const reason = full
+    ? t(plan === "business" ? "slot_full_tip_max" : "slot_full_tip").replace("{used}", String(used)).replace("{limit}", String(limit))
+    : "";
+  return { full, reason };
+}
+
 export function useFreeAccountLimit() {
   const [limit, setLimit] = useState<number | null>(null);
   useEffect(() => {

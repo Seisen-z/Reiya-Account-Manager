@@ -1,4 +1,4 @@
-import { ReactNode } from "react";
+import { ReactNode, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { PlusIcon, XIcon } from "./Icons";
 
@@ -15,25 +15,40 @@ export function AddAccountDisclosure({
   label,
   title,
   actions,
+  disabled = false,
+  disabledReason,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   label: string;
   title: string;
   actions: AddAccountAction[];
+  /** The plan's account limit is reached: the button is greyed out and the menu stays closed. */
+  disabled?: boolean;
+  /** Shown on hover while disabled. */
+  disabledReason?: string;
 }) {
+  // If the limit is reached while the menu is open (e.g. an account was just added), close it.
+  useEffect(() => {
+    if (disabled && open) onOpenChange(false);
+  }, [disabled, open, onOpenChange]);
+
   return (
     <>
       <button
-        onClick={e => { e.stopPropagation(); onOpenChange(!open); }}
-        className="btn glow-btn halloween-primary"
+        onClick={e => { e.stopPropagation(); if (!disabled) onOpenChange(!open); }}
+        disabled={disabled}
+        aria-disabled={disabled}
+        title={disabled ? disabledReason : undefined}
+        className={disabled ? "btn" : "btn glow-btn halloween-primary"}
         style={{
           borderRadius: 8, padding: "7px 14px", fontSize: 11, fontWeight: 800,
-          background: "#FFFFFF", color: "#07080a", border: "none",
-          display: "flex", alignItems: "center", gap: 5, cursor: "pointer",
+          background: disabled ? "var(--g06)" : "#FFFFFF", color: disabled ? "var(--t3)" : "#07080a",
+          border: disabled ? "1px solid var(--g08)" : "none",
+          display: "flex", alignItems: "center", gap: 5, cursor: disabled ? "not-allowed" : "pointer",
         }}
       >
-        <PlusIcon size={11} color="#07080a" /> {label}
+        <PlusIcon size={11} color={disabled ? "var(--t3)" : "#07080a"} /> {label}
       </button>
 
       <AnimatePresence>

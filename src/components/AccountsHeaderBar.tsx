@@ -1,4 +1,5 @@
 import { AccountSlotUsage } from "./AccountSlotUsage";
+import { accountSlotsFull } from "../lib/useAccountPlan";
 import { Dispatch, FC, RefObject, SetStateAction, useEffect, useRef, useState } from "react";
 import { AddAccountDisclosure } from "./AddAccountDisclosure";
 import { KeyIcon, UserIcon, CopyIcon, FileTextIcon, ChevronDownIcon, AlertTriangleIcon, ShieldCheckIcon, ArchiveIcon, DownloadIcon } from "./Icons";
@@ -68,6 +69,7 @@ export const AccountsHeaderBar: FC<{
   onManualLogin, onUserPass, onOpenCookieMenu, onCookiesFile,
 }) => {
   const [backupOpen, setBackupOpen] = useState(false);
+  const slots = accountSlotsFull(usedSlots, slotPlan.limit, slotPlan.plan, t);
   const backupRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!backupOpen) return;
@@ -159,6 +161,8 @@ export const AccountsHeaderBar: FC<{
               { icon: <CopyIcon size={20} />, label: t("clipboard_cookie"), sub: t("cookie_sub"), onClick: onOpenCookieMenu },
               { icon: <FileTextIcon size={20} />, label: t("bulk_cookies"), sub: t("cookies_file_sub"), onClick: onCookiesFile },
             ]}
+            disabled={slots.full}
+            disabledReason={slots.reason}
           />
           <div style={{ position: "absolute", top: "100%", right: 0, whiteSpace: "nowrap" }}>
             <AccountSlotUsage used={usedSlots} {...slotPlan} />

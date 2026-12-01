@@ -7,6 +7,7 @@ import RateBanner from "./RateBanner";
 import { KofiButton, KofiIcon } from "./KofiButton";
 import { UpdateCard } from "./UpdateCard";
 import Tooltip from "./ui/Tooltip";
+import { LuCrown, LuPalette, LuScrollText, LuSettings } from "react-icons/lu";
 import { KOFI_URL } from "../lib/links";
 
 interface RatingStats { average: number; count: number; }
@@ -162,7 +163,9 @@ export default function Sidebar() {
       </div>
 
       {/* Navigation */}
-      <nav aria-label="Main" className="scroll" style={{ display: "flex", flexDirection: "column", gap: 2, overflowY: "auto", minHeight: 0 }}>
+      {/* flex 0 1 auto: take the full height the links need (the .scroll class would otherwise split
+          the space evenly with the spacer below and hide the last group); still scrolls in short windows. */}
+      <nav aria-label="Main" className="scroll" style={{ display: "flex", flexDirection: "column", gap: 2, overflowY: "auto", minHeight: 0, flex: "0 1 auto" }}>
         {NAV_GROUPS.map((group, gi) => (
           <div key={gi} style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: gi > 0 ? 12 : 0 }}>
             <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.12em", color: "var(--t3)", padding: "0 12px 4px", textTransform: "uppercase" }}>
@@ -337,7 +340,7 @@ const SOCIALS = [
   },
   {
     label: "Website",
-    href: "https://seisen.vercel.app/",
+    href: "https://seisen.store/",
     color: "#34D399",
     Icon: () => (
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -371,15 +374,17 @@ function IcGrid() {
 function IcBootstrapper() {
   return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2v8M5 7l3 3 3-3"/><rect x="2" y="12" width="12" height="2" rx="1"/></svg>;
 }
+// Lucide icons (via react-icons) drawn at the same weight as the hand-made nav icons above.
+const NAV_ICON = { size: 15, strokeWidth: 2.4 } as const;
 function IcPremium() {
-  return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M8 1.8l5.6 6.2L8 14.2 2.4 8z"/><path d="M2.4 8h11.2"/></svg>;
+  return <LuCrown {...NAV_ICON} />;
 }
 function IcTheme() {
-  return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12"/><circle cx="8" cy="8" r="2.2" fill="currentColor" stroke="none"/></svg>;
+  return <LuPalette {...NAV_ICON} />;
 }
 function IcSettings() {
-  return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>;
+  return <LuSettings {...NAV_ICON} />;
 }
 function IcChangelog() {
-  return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M2 4h9M2 8h12M2 12h7"/><circle cx="13.2" cy="12" r="1.3" fill="currentColor" stroke="none"/></svg>;
+  return <LuScrollText {...NAV_ICON} />;
 }

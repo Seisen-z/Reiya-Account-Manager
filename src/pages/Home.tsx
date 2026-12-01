@@ -608,8 +608,10 @@ export default function Home() {
       for (let acc = queue.shift(); acc; acc = queue.shift()) {
         const userId = acc.user_id;
         try {
-          const status = await invoke<string>("check_account_health", { userId });
-          setHealthStatus(prev => ({ ...prev, [userId]: status.toLowerCase() as "valid" | "invalid" }));
+          // "Valid" | "Expired" | "Unknown" (Roblox couldn't be asked; the saved status is kept).
+          const status = String(await invoke<string>("check_account_health", { userId })).toLowerCase();
+          const health = status === "valid" ? "valid" : status === "expired" || status === "invalid" ? "invalid" : "unknown";
+          setHealthStatus(prev => ({ ...prev, [userId]: health }));
         } catch {
           setHealthStatus(prev => ({ ...prev, [userId]: "unknown" }));
         }
@@ -618,6 +620,21 @@ export default function Home() {
     const workers = Math.min(MAX_PARALLEL, queue.length); // compute first: each worker shifts from the queue immediately
     for (let i = 0; i < workers; i++) void worker();
   }, [accounts.length]);
+
+  // A login check that found an account expired saves "Expired". If the saved status later says
+  // "Valid" again (the account was logged in again), that old result no longer applies.
+  useEffect(() => {
+    setHealthStatus(prev => {
+      let next = prev;
+      for (const acc of accounts) {
+        if (acc.cookie_status === "Valid" && prev[acc.user_id] === "invalid") {
+          if (next === prev) next = { ...prev };
+          delete next[acc.user_id];
+        }
+      }
+      return next;
+    });
+  }, [accounts]);
 
   // Pre-fill accessCode when launchPlaceId changes
   const prevLaunchPlaceIdRef = useRef("");
@@ -1131,6 +1148,8 @@ export default function Home() {
     try {
       const updated = await invoke<Account>("validate_cookie", { userId });
       setAccounts(prev => prev.map(a => a.user_id === userId ? updated : a));
+      // The re-check replaces any earlier startup result for this account.
+      setHealthStatus(prev => ({ ...prev, [userId]: updated.cookie_status === "Valid" ? "valid" : "invalid" }));
       setEvents(await invoke<EventEntry[]>("get_event_log").catch(() => []));
       return updated;
     } catch {

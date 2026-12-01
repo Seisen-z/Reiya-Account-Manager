@@ -771,6 +771,50 @@ async fn fetch_user_info(cookie: &str) -> Option<(RbxAuthUser, Option<String>)> 
     }
 }
 
+/// Result of asking Roblox whether a saved login still works.
+enum LoginCheck {
+    /// The login works. Roblox may have handed back a refreshed cookie.
+    Valid { rotated: Option<String> },
+    /// Roblox said the login is no longer valid (HTTP 401).
+    Expired,
+    /// Roblox could not be reached or answered with anything else (rate limit, server error,
+    /// network problem). Says nothing about the login, so the saved status must not change.
+    Unknown,
+}
+
+/// Checks a saved login. Only an explicit 401 from Roblox counts as expired; a rate-limited
+/// request is retried once after a short pause.
+async fn check_login(cookie: &str) -> LoginCheck {
+    let Ok(client) = reqwest::Client::builder()
+        .user_agent("Mozilla/5.0")
+        .timeout(std::time::Duration::from_secs(10))
+        .build() else { return LoginCheck::Unknown };
+    for attempt in 0..2 {
+        let Ok(resp) = client
+            .get("https://users.roblox.com/v1/users/authenticated")
+            .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
+            .send()
+            .await else { return LoginCheck::Unknown };
+        let status = resp.status();
+        if status.is_success() {
+            let rotated = resp.headers().get_all("set-cookie").iter()
+                .filter_map(|hdr| hdr.to_str().ok())
+                .rfind(|s| s.contains(".ROBLOSECURITY="))
+                .map(clean_cookie);
+            return LoginCheck::Valid { rotated };
+        }
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            return LoginCheck::Expired;
+        }
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS && attempt == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            continue;
+        }
+        return LoginCheck::Unknown;
+    }
+    LoginCheck::Unknown
+}
+
 async fn fetch_avatar_url(user_id: i64) -> String {
     let fallback = "https://tr.rbxcdn.com/30day-avatar-headshot/150/150/AvatarHeadshot/Png/isCircular".into();
     let client = match reqwest::Client::builder().user_agent("Mozilla/5.0").build() {
@@ -1262,9 +1306,12 @@ async fn validate_cookie(user_id: i64) -> Result<AccountDto, String> {
     let checked = load_stored().into_iter().find(|account| account.user_id == user_id)
         .ok_or("Account not found")?;
     let cookie = decrypt_cookie(&checked.encrypted_cookie)?;
-    let result = fetch_user_info(&cookie).await;
-    let valid = result.is_some();
-    let rotated = result.and_then(|(_, rotated)| rotated);
+    let (valid, rotated) = match check_login(&cookie).await {
+        LoginCheck::Valid { rotated } => (true, rotated),
+        LoginCheck::Expired => (false, None),
+        // Don't mark a working login as expired just because Roblox didn't answer.
+        LoginCheck::Unknown => return Err("Couldn't reach Roblox to check this login. Try again in a minute.".into()),
+    };
     let (account, applied) = commit_cookie_validation(&checked, valid, rotated.as_deref())?;
     if applied {
         append_event(EventEntry {
@@ -4025,40 +4072,23 @@ async fn check_account_health(user_id: i64) -> Result<String, String> {
     let checked = load_stored().into_iter().find(|account| account.user_id == user_id)
         .ok_or("Account not found")?;
     let cookie = decrypt_cookie(&checked.encrypted_cookie)?;
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(8))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let resp = client
-        .get("https://users.roblox.com/v1/users/authenticated")
-        .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    if resp.status().is_success() {
-        let mut rotated_cookie = None;
-        for hdr in resp.headers().get_all("set-cookie").iter() {
-            if let Ok(s) = hdr.to_str() {
-                if s.contains(".ROBLOSECURITY=") {
-                    rotated_cookie = Some(clean_cookie(s));
-                }
+    // Returns the account's saved status after the check: "Valid", "Expired", or "Unknown"
+    // when Roblox couldn't be asked (the saved status is then left alone).
+    match check_login(&cookie).await {
+        LoginCheck::Valid { rotated } => {
+            // Save "Valid" even without a refreshed cookie, so an old "Expired" is cleared.
+            let changed = rotated.is_some() || checked.cookie_status != "Valid";
+            let (account, applied) = commit_cookie_validation(&checked, true, rotated.as_deref())?;
+            if applied && changed {
+                sync_validated_account(&account, rotated.unwrap_or(cookie));
             }
+            Ok(account.cookie_status)
         }
-
-        if let Some(rotated) = rotated_cookie {
-            let (account, applied) = commit_cookie_validation(&checked, true, Some(&rotated))?;
-            if applied {
-                sync_validated_account(&account, rotated);
-            }
-            return Ok(account.cookie_status);
+        LoginCheck::Expired => {
+            let (account, _) = commit_cookie_validation(&checked, false, None)?;
+            Ok(account.cookie_status)
         }
-        Ok("Valid".to_string())
-    } else if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
-        let (account, applied) = commit_cookie_validation(&checked, false, None)?;
-        Ok(if applied { "Invalid".to_string() } else { account.cookie_status })
-    } else {
-        Ok("Invalid".to_string())
+        LoginCheck::Unknown => Ok("Unknown".to_string()),
     }
 }
 
@@ -7036,15 +7066,20 @@ pub fn run() {
 
                         for checked in accounts.iter().filter(|account| account.cookie_status == "Valid") {
                             let Ok(cookie) = decrypt_cookie(&checked.encrypted_cookie) else { continue; };
-                            let result = fetch_user_info(&cookie).await;
-                            let valid = result.is_some();
-                            let rotated = result.and_then(|(_, rotated)| rotated);
+                            let outcome = check_login(&cookie).await;
+                            // Space the checks out so Roblox doesn't rate-limit them.
+                            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                            let (valid, rotated) = match outcome {
+                                LoginCheck::Valid { rotated } => (true, rotated),
+                                LoginCheck::Expired => (false, None),
+                                // No answer from Roblox: leave the account as it is.
+                                LoginCheck::Unknown => continue,
+                            };
                             let Ok((updated, true)) = commit_cookie_validation(checked, valid, rotated.as_deref())
                                 else { continue; };
                             changed = true;
                             if valid {
                                 sync_validated_account(&updated, rotated.unwrap_or(cookie));
-                                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                             } else {
                                 append_event(EventEntry {
                                     timestamp: Utc::now().to_rfc3339(),

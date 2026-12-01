@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.2.5 - 2026-12-01
+
+### Improved
+- When your plan's account limit is reached, Add Account is greyed out and tells you why. Remove an account or upgrade to add another.
+- New sidebar icons for Premium (crown), Theme (palette), Settings (gear) and Changelog.
+- The Website button now opens seisen.store.
+
+### Fixed
+- Accounts no longer show "Login expired" when the login still works. A busy or unreachable Roblox server is no longer counted as an expired login.
+- Re-checking or logging in to an account again now clears "Login expired" right away.
+- Login checks are spaced out so Roblox doesn't rate-limit them.
+- The Premium, Theme, Settings and Changelog links were hidden in the full sidebar on smaller windows.
+
 ## v1.2.4 - 2026-12-01
 
 ### Added

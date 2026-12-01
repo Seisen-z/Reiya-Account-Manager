@@ -515,6 +515,9 @@ const translations: Record<string, Record<string, string>> = {
     registering: "Registering...",
     no_accounts_added: "No accounts yet. Add one to get started.",
     add_account_btn_lbl: "Add account",
+    slot_full_tip: "Account limit reached ({used}/{limit}). Remove an account to add another, or upgrade your plan.",
+    slot_full_tip_max: "Account limit reached ({used}/{limit}). Remove an account to add another.",
+    slot_remove_hint: "Remove one to add another",
     by_total_playtime_lbl: "by total playtime",
     no_active_sessions_lbl: "No active sessions running",
     good_morning: "Good morning",
@@ -1573,7 +1576,10 @@ const translations: Record<string, Record<string, string>> = {
     util_no_servers: "Ahora no hay servidores públicos activos.",
     util_players: "jugadores",
     util_joining: "Entrando al servidor",
-    util_new_server: "Entrarás a un servidor nuevo. Elige uno arriba para entrar en él."},
+    util_new_server: "Entrarás a un servidor nuevo. Elige uno arriba para entrar en él.",
+    slot_full_tip: "Límite de cuentas alcanzado ({used}/{limit}). Elimina una cuenta para añadir otra o mejora tu plan.",
+    slot_full_tip_max: "Límite de cuentas alcanzado ({used}/{limit}). Elimina una cuenta para añadir otra.",
+    slot_remove_hint: "Elimina una para añadir otra"},
   pt: {
     home: "Início",
     accounts: "Contas",
@@ -2320,7 +2326,10 @@ const translations: Record<string, Record<string, string>> = {
     util_no_servers: "Nenhum servidor público ativo agora.",
     util_players: "jogadores",
     util_joining: "Entrando no servidor",
-    util_new_server: "Você entrará em um servidor novo. Escolha um acima para entrar nele."},
+    util_new_server: "Você entrará em um servidor novo. Escolha um acima para entrar nele.",
+    slot_full_tip: "Limite de contas atingido ({used}/{limit}). Remova uma conta para adicionar outra ou faça upgrade do seu plano.",
+    slot_full_tip_max: "Limite de contas atingido ({used}/{limit}). Remova uma conta para adicionar outra.",
+    slot_remove_hint: "Remova uma para adicionar outra"},
   de: {
     home: "Startseite",
     accounts: "Konten",
@@ -3067,7 +3076,10 @@ const translations: Record<string, Record<string, string>> = {
     util_no_servers: "Gerade laufen keine öffentlichen Server.",
     util_players: "Spieler",
     util_joining: "Server beitreten",
-    util_new_server: "Du betrittst einen neuen Server. Wähle oben einen, um ihm beizutreten."},
+    util_new_server: "Du betrittst einen neuen Server. Wähle oben einen, um ihm beizutreten.",
+    slot_full_tip: "Kontolimit erreicht ({used}/{limit}). Entferne ein Konto, um ein neues hinzuzufügen, oder upgrade deinen Plan.",
+    slot_full_tip_max: "Kontolimit erreicht ({used}/{limit}). Entferne ein Konto, um ein neues hinzuzufügen.",
+    slot_remove_hint: "Entferne eins, um ein neues hinzuzufügen"},
   fr: {
     home: "Accueil",
     accounts: "Comptes",
@@ -3814,7 +3826,10 @@ const translations: Record<string, Record<string, string>> = {
     util_no_servers: "Aucun serveur public actif pour le moment.",
     util_players: "joueurs",
     util_joining: "Rejoindre le serveur",
-    util_new_server: "Vous rejoindrez un nouveau serveur. Choisissez-en un ci-dessus pour le rejoindre."},
+    util_new_server: "Vous rejoindrez un nouveau serveur. Choisissez-en un ci-dessus pour le rejoindre.",
+    slot_full_tip: "Limite de comptes atteinte ({used}/{limit}). Supprimez un compte pour en ajouter un autre, ou passez à un plan supérieur.",
+    slot_full_tip_max: "Limite de comptes atteinte ({used}/{limit}). Supprimez un compte pour en ajouter un autre.",
+    slot_remove_hint: "Supprimez-en un pour en ajouter un autre"},
   ru: {
     home: "Главная",
     accounts: "Аккаунты",
@@ -4561,7 +4576,10 @@ const translations: Record<string, Record<string, string>> = {
     util_no_servers: "Сейчас нет активных публичных серверов.",
     util_players: "игроков",
     util_joining: "Вход на сервер",
-    util_new_server: "Вы зайдёте на новый сервер. Выберите сервер выше, чтобы зайти на него."},
+    util_new_server: "Вы зайдёте на новый сервер. Выберите сервер выше, чтобы зайти на него.",
+    slot_full_tip: "Достигнут лимит аккаунтов ({used}/{limit}). Удалите аккаунт, чтобы добавить другой, или улучшите план.",
+    slot_full_tip_max: "Достигнут лимит аккаунтов ({used}/{limit}). Удалите аккаунт, чтобы добавить другой.",
+    slot_remove_hint: "Удалите один, чтобы добавить новый"},
   tr: {
     home: "Ana Sayfa",
     accounts: "Hesaplar",
@@ -5308,7 +5326,10 @@ const translations: Record<string, Record<string, string>> = {
     util_no_servers: "Şu an çalışan herkese açık sunucu yok.",
     util_players: "oyuncu",
     util_joining: "Sunucuya katılınıyor",
-    util_new_server: "Yeni bir sunucuya katılacaksın. Katılmak için yukarıdan birini seç."},
+    util_new_server: "Yeni bir sunucuya katılacaksın. Katılmak için yukarıdan birini seç.",
+    slot_full_tip: "Hesap sınırına ulaşıldı ({used}/{limit}). Yeni hesap eklemek için birini kaldırın veya planınızı yükseltin.",
+    slot_full_tip_max: "Hesap sınırına ulaşıldı ({used}/{limit}). Yeni hesap eklemek için birini kaldırın.",
+    slot_remove_hint: "Yeni eklemek için birini kaldırın"},
   ja: {
     home: "ホーム",
     accounts: "アカウント",
@@ -6055,7 +6076,10 @@ const translations: Record<string, Record<string, string>> = {
     util_no_servers: "現在稼働中の公開サーバーはありません。",
     util_players: "人",
     util_joining: "参加するサーバー",
-    util_new_server: "新しいサーバーに参加します。上で選ぶとそのサーバーに参加します。"},
+    util_new_server: "新しいサーバーに参加します。上で選ぶとそのサーバーに参加します。",
+    slot_full_tip: "アカウント数の上限に達しました（{used}/{limit}）。追加するにはアカウントを削除するか、プランをアップグレードしてください。",
+    slot_full_tip_max: "アカウント数の上限に達しました（{used}/{limit}）。追加するにはアカウントを削除してください。",
+    slot_remove_hint: "追加するには1つ削除してください"},
   "zh-cn": {
     home: "首页",
     accounts: "账号",
@@ -6802,7 +6826,10 @@ const translations: Record<string, Record<string, string>> = {
     util_no_servers: "目前没有公开服务器在运行。",
     util_players: "名玩家",
     util_joining: "将加入服务器",
-    util_new_server: "你将加入一个新服务器。在上方选择一个即可加入该服务器。"}
+    util_new_server: "你将加入一个新服务器。在上方选择一个即可加入该服务器。",
+    slot_full_tip: "已达到账号上限（{used}/{limit}）。删除一个账号后才能添加新账号，或升级你的方案。",
+    slot_full_tip_max: "已达到账号上限（{used}/{limit}）。删除一个账号后才能添加新账号。",
+    slot_remove_hint: "删除一个后才能添加"}
 };
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {

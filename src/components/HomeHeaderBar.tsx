@@ -1,5 +1,5 @@
 import { AccountSlotUsage } from "./AccountSlotUsage";
-import { useAccountPlan } from "../lib/useAccountPlan";
+import { accountSlotsFull, useAccountPlan } from "../lib/useAccountPlan";
 import { FC, RefObject, useEffect, useRef, useState } from "react";
 import { useLanguage } from "../context/LanguageContext";
 import {
@@ -94,6 +94,8 @@ export const HomeHeaderBar: FC<{
 }) => {
   const { t, language } = useLanguage();
   const accountPlan = useAccountPlan();
+  const usedSlots = new Set(accounts.map(account => account.user_id)).size;
+  const slots = accountSlotsFull(usedSlots, accountPlan.limit, accountPlan.plan, t);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const invalidCount = accounts.length - validCookies;
@@ -230,9 +232,11 @@ export const HomeHeaderBar: FC<{
               { icon: <CopyIcon size={20} />, label: t("clipboard_cookie"), sub: t("cookie_sub"), onClick: onClipboardCookie },
               { icon: <FileTextIcon size={20} />, label: t("bulk_cookies"), sub: t("cookies_file_sub"), onClick: onBulkCookies },
             ]}
+            disabled={slots.full}
+            disabledReason={slots.reason}
           />
           <div style={{ position: "absolute", top: "100%", right: 0, whiteSpace: "nowrap" }}>
-            <AccountSlotUsage used={new Set(accounts.map(account => account.user_id)).size} {...accountPlan} />
+            <AccountSlotUsage used={usedSlots} {...accountPlan} compact />
           </div>
         </div>
       </div>

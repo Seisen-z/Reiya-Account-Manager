@@ -20,7 +20,7 @@ import { ComboResultsModal } from "../components/ComboResultsModal";
 import { AccountConfigSidebarModal } from "../components/AccountConfigSidebarModal";
 import { ExportAccountsModal } from "../components/ExportAccountsModal";
 import { ImportAccountsModal, type BackupImportPreview } from "../components/ImportAccountsModal";
-import { useAccountPlan } from "../lib/useAccountPlan";
+import { accountSlotsFull, useAccountPlan } from "../lib/useAccountPlan";
 import { MoveToGroupModal } from "../components/MoveToGroupModal";
 import { BulkEditModal, type BulkEditValue } from "../components/BulkEditModal";
 import { AccountsHeaderBar } from "../components/AccountsHeaderBar";
@@ -191,6 +191,9 @@ export default function Accounts() {
   const [importSelection, setImportSelection] = useState<ReadonlySet<number>>(new Set());
   const importPending = useRef(false);
   const accountPlan = useAccountPlan();
+  // Ctrl+N must not open the add menu once the plan's account limit is reached.
+  const slotsFullRef = useRef(false);
+  slotsFullRef.current = accountSlotsFull(new Set(accounts.map(account => account.user_id)).size, accountPlan.limit, accountPlan.plan, t).full;
   const [importErr, setImportErr] = useState("");
   const [exportOk,  setExportOk]  = useState("");
   const [importOk,  setImportOk]  = useState("");
@@ -299,7 +302,7 @@ export default function Accounts() {
       }
       if ((e.ctrlKey || e.metaKey) && e.key === "n") {
         e.preventDefault();
-        setAddMenu(v => !v);
+        if (!slotsFullRef.current) setAddMenu(v => !v);
       }
       if (e.key === "Escape") {
         setSearch("");

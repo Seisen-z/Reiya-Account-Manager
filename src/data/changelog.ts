@@ -40,6 +40,18 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.2.5", date: "2026-12-01", title: "No more false \"Login expired\", and a clear account limit",
+    changes: [
+      { kind: "improved", text: "When your plan's account limit is reached, Add Account is greyed out and tells you why. Remove an account or upgrade to add another." },
+      { kind: "improved", text: "New sidebar icons for Premium (crown), Theme (palette), Settings (gear) and Changelog." },
+      { kind: "improved", text: "The Website button now opens seisen.store." },
+      { kind: "fixed", text: "Accounts no longer show \"Login expired\" when the login still works. A busy or unreachable Roblox server is no longer counted as an expired login." },
+      { kind: "fixed", text: "Re-checking or logging in to an account again now clears \"Login expired\" right away." },
+      { kind: "fixed", text: "Login checks are spaced out so Roblox doesn't rate-limit them." },
+      { kind: "fixed", text: "The Premium, Theme, Settings and Changelog links were hidden in the full sidebar on smaller windows." },
+    ],
+  },
+  {
     version: "1.2.4", date: "2026-12-01", title: "New plans, a new sidebar and background updates",
     changes: [
       { kind: "new", text: "New plans: Free holds 10 accounts, Pro (€4.99/month) holds 25, and Business (€9.99/month) holds 50 with encrypted cloud backup. Accounts you already have are never removed." },

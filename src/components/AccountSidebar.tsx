@@ -5,6 +5,7 @@ import { useLanguage } from "../context/LanguageContext";
 import { CheckIcon, PinIcon, PlusIcon, SearchIcon, RefreshIcon, XIcon, LoaderIcon } from "./Icons";
 import { Account, timeAgo } from "../pages/Home";
 import Tooltip from "./ui/Tooltip";
+import { accountSlotsFull, useAccountPlan } from "../lib/useAccountPlan";
 
 type Health = "checking" | "valid" | "invalid" | "unknown";
 
@@ -12,8 +13,9 @@ type Health = "checking" | "valid" | "invalid" | "unknown";
 function accountStatus(account: Account, isActive: boolean, activeGame: string | undefined, checking: boolean, health: Health, t: (k: string) => string) {
   if (isActive) return { color: "var(--green)", text: activeGame ? `${t("acc_status_playing")} · ${activeGame}` : t("acc_status_playing"), pulse: true };
   if (checking || health === "checking") return { color: "#FBBF24", text: t("acc_status_checking"), pulse: false };
-  if (account.cookie_status === "Expired" || health === "invalid") return { color: "var(--red)", text: t("acc_status_expired"), pulse: false };
-  if (account.cookie_status === "Valid") {
+  // A fresh successful check this session wins over an older saved "Expired".
+  if (health === "invalid" || (account.cookie_status === "Expired" && health !== "valid")) return { color: "var(--red)", text: t("acc_status_expired"), pulse: false };
+  if (account.cookie_status === "Valid" || health === "valid") {
     const last = account.last_launched_at ? new Date(account.last_launched_at) : null;
     const lastText = last && !isNaN(last.getTime()) ? ` · ${t("acc_played")} ${timeAgo(last, t)}` : "";
     return { color: "var(--green)", text: t("acc_status_ready") + lastText, pulse: false };
@@ -178,6 +180,9 @@ export const AccountSidebar: FC<{
   onAccountContextMenu, onToggleFavorite, setAddMenu,
 }) => {
   const { t } = useLanguage();
+  const accountPlan = useAccountPlan();
+  const slots = accountSlotsFull(new Set(accounts.map(account => account.user_id)).size, accountPlan.limit, accountPlan.plan, t);
+  const openAddMenu = (e: React.MouseEvent) => { e.stopPropagation(); if (!slots.full) setAddMenu(v => !v); };
   const visible = groupedAccounts.flatMap(([, accs]) => accs);
   // Pinned accounts float to the top in their own section (only in the "All" view).
   const pinned = accFilter === "all" ? visible.filter(a => a.is_favorite) : [];
@@ -253,13 +258,14 @@ export const AccountSidebar: FC<{
           <span style={{ fontSize: 13, fontWeight: 900, color: "var(--t1)" }}>{t("accounts")}</span>
           <span style={{ fontSize: 10, color: "var(--t3)", fontWeight: 700 }}>{accounts.length}</span>
           <div style={{ flex: 1 }} />
-          <Tooltip content={t("add_account")} position="bottom">
+          <Tooltip content={slots.full ? slots.reason : t("add_account")} position="bottom">
             <button
-              onClick={e => { e.stopPropagation(); setAddMenu(v => !v); }}
-              aria-label={t("add_account")}
-              style={{ width: 26, height: 26, borderRadius: 8, border: "1px solid var(--g08)", background: "var(--g03)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}
+              onClick={openAddMenu}
+              disabled={slots.full}
+              aria-label={slots.full ? slots.reason : t("add_account")}
+              style={{ width: 26, height: 26, borderRadius: 8, border: "1px solid var(--g08)", background: "var(--g03)", cursor: slots.full ? "not-allowed" : "pointer", opacity: slots.full ? 0.45 : 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}
             >
-              <PlusIcon size={13} color="var(--t1)" />
+              <PlusIcon size={13} color={slots.full ? "var(--t3)" : "var(--t1)"} />
             </button>
           </Tooltip>
         </div>
@@ -364,14 +370,16 @@ export const AccountSidebar: FC<{
         )}
 
         {accounts.length > 0 && (
-          <div onClick={e => { e.stopPropagation(); setAddMenu(v => !v); }}
-            style={{ display: "flex", alignItems: "center", gap: 10, margin: "6px 8px 0", padding: "8px", borderRadius: 11, cursor: "pointer", color: "var(--t3)", fontSize: 11.5, fontWeight: 700, transition: "color .12s, background .12s" }}
-            onMouseEnter={e => { e.currentTarget.style.color = "var(--t1)"; e.currentTarget.style.background = "var(--g03)"; }}
+          <div onClick={openAddMenu}
+            title={slots.full ? slots.reason : undefined}
+            aria-disabled={slots.full}
+            style={{ display: "flex", alignItems: "center", gap: 10, margin: "6px 8px 0", padding: "8px", borderRadius: 11, cursor: slots.full ? "not-allowed" : "pointer", color: "var(--t3)", opacity: slots.full ? 0.5 : 1, fontSize: 11.5, fontWeight: 700, transition: "color .12s, background .12s" }}
+            onMouseEnter={e => { if (slots.full) return; e.currentTarget.style.color = "var(--t1)"; e.currentTarget.style.background = "var(--g03)"; }}
             onMouseLeave={e => { e.currentTarget.style.color = "var(--t3)"; e.currentTarget.style.background = "transparent"; }}>
             <div style={{ width: 38, height: 38, borderRadius: "50%", border: "1.5px dashed var(--g12)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
               <PlusIcon size={14} />
             </div>
-            <span>{t("add_account_compact")}</span>
+            <span>{slots.full ? t("slot_remove_hint") : t("add_account_compact")}</span>
           </div>
         )}
       </div>

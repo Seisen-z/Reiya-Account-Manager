@@ -1,6 +1,6 @@
 [package]
 name = "reiya-account-manager"
-version = "1.2.4"
+version = "1.2.5"
 description = "Reiya Account Manager"
 authors = ["Reiya"]
 edition = "2021"
