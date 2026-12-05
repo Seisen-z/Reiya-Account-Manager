@@ -10,6 +10,7 @@ import Accounts     from "./pages/Accounts";
 const Hub = lazy(() => import("./pages/Hub"));
 const Utilities = lazy(() => import("./pages/Utilities"));
 const Settings = lazy(() => import("./pages/Settings"));
+const WindowsPage = lazy(() => import("./pages/Windows"));
 const Bootstrapper = lazy(() => import("./pages/Bootstrapper"));
 const ThemePage = lazy(() => import("./pages/Theme"));
 const Premium = lazy(() => import("./pages/Premium"));
@@ -28,6 +29,7 @@ import { useLanguage } from "./context/LanguageContext";
 const PAGE_LABELS: Record<string, string> = {
   "/":             "On Home",
   "/accounts":     "Managing Accounts",
+  "/windows":      "Arranging Windows",
   "/hub":          "Using Hub",
   "/utilities":    "Using Utilities",
   "/bootstrapper": "Using Bootstrapper",
@@ -66,6 +68,7 @@ function AppContent() {
           <Routes>
             <Route path="/"             element={<Home />} />
             <Route path="/accounts"     element={<Accounts />} />
+            <Route path="/windows"      element={<WindowsPage />} />
             <Route path="/hub"          element={<Hub />} />
             <Route path="/utilities"    element={<Utilities />} />
             <Route path="/bootstrapper" element={<Bootstrapper />} />

@@ -6585,6 +6585,865 @@ fn read_minimize_to_tray() -> bool {
     true // default: minimize to tray
 }
 
+fn read_bool_setting(key: &str, default: bool) -> bool {
+    let settings_path = data_dir().join("settings.json");
+    if let Ok(content) = fs::read_to_string(settings_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) {
+            if let Some(v) = val.get(key).and_then(|v| v.as_bool()) {
+                return v;
+            }
+        }
+    }
+    default
+}
+
+fn read_string_setting(key: &str, default: &str) -> String {
+    let settings_path = data_dir().join("settings.json");
+    if let Ok(content) = fs::read_to_string(settings_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) {
+            if let Some(v) = val.get(key).and_then(|v| v.as_str()) {
+                return v.to_string();
+            }
+        }
+    }
+    default.to_string()
+}
+
+#[cfg(windows)]
+static ROBLOX_SIZES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<isize, (i32, i32)>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Slots (x, y, w, h in screen pixels) saved from the Reiya window canvas.
+fn read_roblox_layout() -> Vec<(i32, i32, i32, i32)> {
+    let settings_path = data_dir().join("settings.json");
+    let Ok(content) = fs::read_to_string(settings_path) else { return vec![] };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) else { return vec![] };
+    let Some(arr) = val.get("RobloxLayout").and_then(|v| v.as_array()) else { return vec![] };
+    arr.iter().filter_map(|e| {
+        let g = |k: &str| e.get(k).and_then(|v| v.as_f64()).map(|v| v.round() as i32);
+        let (x, y, w, h) = (g("x")?, g("y")?, g("w")?, g("h")?);
+        (w > 0 && h > 0).then_some((x, y, w, h))
+    }).collect()
+}
+
+fn read_string_list_setting(key: &str) -> Vec<String> {
+    let settings_path = data_dir().join("settings.json");
+    let Ok(content) = fs::read_to_string(settings_path) else { return vec![] };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) else { return vec![] };
+    val.get(key).and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|e| e.as_str().map(|s| s.to_string())).collect())
+        .unwrap_or_default()
+}
+
+#[cfg(windows)]
+struct RbxMonitor {
+    name: String,
+    primary: bool,
+    full: windows_sys::Win32::Foundation::RECT,
+    work: windows_sys::Win32::Foundation::RECT,
+}
+
+#[cfg(windows)]
+fn rbx_monitors() -> Vec<RbxMonitor> {
+    use windows_sys::Win32::Foundation::{BOOL, LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
+    };
+    const MONITORINFOF_PRIMARY: u32 = 1;
+    unsafe extern "system" fn cb(hmon: HMONITOR, _dc: HDC, _r: *mut RECT, lparam: LPARAM) -> BOOL {
+        let v = &mut *(lparam as *mut Vec<RbxMonitor>);
+        let mut mi: MONITORINFOEXW = std::mem::zeroed();
+        mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(hmon, &mut mi as *mut MONITORINFOEXW as *mut _) != 0 {
+            let len = mi.szDevice.iter().position(|c| *c == 0).unwrap_or(mi.szDevice.len());
+            v.push(RbxMonitor {
+                name: String::from_utf16_lossy(&mi.szDevice[..len]),
+                primary: mi.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+                full: mi.monitorInfo.rcMonitor,
+                work: mi.monitorInfo.rcWork,
+            });
+        }
+        1
+    }
+    let mut v: Vec<RbxMonitor> = Vec::new();
+    unsafe { EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(cb), &mut v as *mut Vec<RbxMonitor> as LPARAM) };
+    // Stable order: primary first, then left-to-right, top-to-bottom.
+    v.sort_by_key(|m| (!m.primary, m.full.left, m.full.top));
+    v
+}
+
+/// Work areas of the monitors chosen for sorting, in order. Nothing chosen (or none still
+/// connected) means the primary monitor only.
+#[cfg(windows)]
+fn rbx_target_work_areas(selected: &[String]) -> Vec<windows_sys::Win32::Foundation::RECT> {
+    let mons = rbx_monitors();
+    let mut out: Vec<_> = mons.iter().filter(|m| selected.contains(&m.name)).map(|m| m.work).collect();
+    if out.is_empty() {
+        if let Some(m) = mons.iter().find(|m| m.primary).or(mons.first()) {
+            out.push(m.work);
+        }
+    }
+    out
+}
+
+#[tauri::command]
+fn get_monitors() -> serde_json::Value {
+    #[cfg(windows)]
+    {
+        let list: Vec<serde_json::Value> = rbx_monitors().iter().map(|m| {
+            let (w, h) = (m.full.right - m.full.left, m.full.bottom - m.full.top);
+            serde_json::json!({
+                "name": m.name, "primary": m.primary, "vertical": h > w,
+                "x": m.full.left, "y": m.full.top, "w": w, "h": h,
+                "wx": m.work.left, "wy": m.work.top, "ww": m.work.right - m.work.left, "wh": m.work.bottom - m.work.top,
+            })
+        }).collect();
+        serde_json::Value::Array(list)
+    }
+    #[cfg(not(windows))]
+    { serde_json::json!([]) }
+}
+
+/// Diagnostic: one line per top-level Roblox-looking window with every state flag we filter on.
+#[cfg(windows)]
+fn rbx_debug_dump() -> String {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, IsZoomed,
+    };
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let out = &mut *(lparam as *mut Vec<String>);
+        let mut c = [0u16; 64];
+        let cn = GetClassNameW(hwnd, c.as_mut_ptr(), 64).max(0) as usize;
+        let class = String::from_utf16_lossy(&c[..cn]);
+        let mut t = [0u16; 64];
+        let tn = GetWindowTextW(hwnd, t.as_mut_ptr(), 64).max(0) as usize;
+        let title = String::from_utf16_lossy(&t[..tn]);
+        if class == "WINDOWSCLIENT" || title.contains("Roblox") {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            GetWindowRect(hwnd, &mut r);
+            let mut cloaked = 0u32;
+            DwmGetWindowAttribute(hwnd, 14, &mut cloaked as *mut u32 as *mut _, 4);
+            out.push(format!(
+                "pid={} class={} title='{}' visible={} iconic={} zoomed={} cloaked={} fullscreen={} rect=({},{} {}x{})",
+                pid, class, title, IsWindowVisible(hwnd) != 0, IsIconic(hwnd) != 0, IsZoomed(hwnd) != 0,
+                cloaked, rbx_is_fullscreen(hwnd), r.left, r.top, r.right - r.left, r.bottom - r.top
+            ));
+        }
+        1
+    }
+    let mut v: Vec<String> = Vec::new();
+    unsafe { EnumWindows(Some(cb), &mut v as *mut Vec<String> as LPARAM) };
+    v.sort();
+    v.join("
+  ")
+}
+
+/// Best (columns, rows) for `k` windows in a `w`x`h` area: cells close to a 16:9 window,
+/// with a small penalty for empty cells.
+fn rbx_grid_dims(w: i32, h: i32, k: usize) -> (usize, usize) {
+    let target = 16.0f64 / 9.0;
+    let (mut best, mut best_score) = ((1usize, k.max(1)), f64::MAX);
+    for c in 1..=k.max(1) {
+        let r = (k.max(1) + c - 1) / c;
+        let (cw, ch) = (w as f64 / c as f64, h as f64 / r as f64);
+        let score = (cw / ch / target).ln().abs() + 0.12 * ((c * r - k.max(1)) as f64);
+        if score < best_score {
+            best_score = score;
+            best = (c, r);
+        }
+    }
+    best
+}
+
+/// Cells (x, y, w, h), relative to the area's top-left, for `k` windows in a `w`x`h` area in the
+/// given layout design. Windows fill the cells in order. Platform independent.
+fn rbx_style_cells(style: &str, w: i32, h: i32, k: usize, fw: i32, fh: i32) -> Vec<(i32, i32, i32, i32)> {
+    let k = k.max(1);
+    let ki = k as i32;
+    // Equal split helper: part i of n along `len`.
+    let part = |len: i32, i: i32, n: i32| (i * len / n, (i + 1) * len / n);
+    let mut out: Vec<(i32, i32, i32, i32)> = Vec::with_capacity(k);
+    // "auto": pick the design that suits this many windows on this shape of screen.
+    let style = if style == "auto" {
+        match k {
+            1 => "grid",
+            2 => if w >= h { "columns" } else { "rows" },
+            3 => if w >= h { "main-left" } else { "rows" },
+            _ => "grid",
+        }
+    } else {
+        style
+    };
+    match style {
+        "rows" => {
+            for i in 0..ki {
+                let (y0, y1) = part(h, i, ki);
+                out.push((0, y0, w, y1 - y0));
+            }
+        }
+        "columns" => {
+            for i in 0..ki {
+                let (x0, x1) = part(w, i, ki);
+                out.push((x0, 0, x1 - x0, h));
+            }
+        }
+        "main-left" => {
+            if k == 1 {
+                out.push((0, 0, w, h));
+            } else {
+                let mw = w * 6 / 10;
+                out.push((0, 0, mw, h));
+                for i in 0..ki - 1 {
+                    let (y0, y1) = part(h, i, ki - 1);
+                    out.push((mw, y0, w - mw, y1 - y0));
+                }
+            }
+        }
+        "main-top" => {
+            if k == 1 {
+                out.push((0, 0, w, h));
+            } else {
+                let mh = h * 6 / 10;
+                out.push((0, 0, w, mh));
+                for i in 0..ki - 1 {
+                    let (x0, x1) = part(w, i, ki - 1);
+                    out.push((x0, mh, x1 - x0, h - mh));
+                }
+            }
+        }
+        "mixed" => {
+            // Rows of two for the first four windows, then one full-width row per extra window.
+            let paired = k.min(4);
+            let mut row_sizes: Vec<usize> = Vec::new();
+            let mut left = paired;
+            while left > 0 {
+                let t = left.min(2);
+                row_sizes.push(t);
+                left -= t;
+            }
+            row_sizes.extend(std::iter::repeat(1).take(k - paired));
+            let rows = row_sizes.len() as i32;
+            for (ri, cnt) in row_sizes.iter().enumerate() {
+                let (y0, y1) = part(h, ri as i32, rows);
+                for c in 0..*cnt as i32 {
+                    let (x0, x1) = part(w, c, *cnt as i32);
+                    out.push((x0, y0, x1 - x0, y1 - y0));
+                }
+            }
+        }
+        "compact" | "compact-center" | "compact-column" => {
+            // Fixed-size windows (fw x fh) that flow from the corner without stretching. When a
+            // screen is full the next "page" starts again at the corner, nudged a little so every
+            // window stays reachable.
+            let (fw, fh) = (fw.clamp(80, w.max(80)), fh.clamp(50, h.max(50)));
+            let cols = (w / fw).max(1);
+            let rows_fit = (h / fh).max(1);
+            let cap = (cols * rows_fit).max(1);
+            for i in 0..ki {
+                let (page, idx) = (i / cap, i % cap);
+                let (mut x, mut y);
+                if style == "compact-column" {
+                    // down first, then across
+                    let (c, r) = (idx / rows_fit, idx % rows_fit);
+                    x = c * fw;
+                    y = r * fh;
+                } else {
+                    let (c, r) = (idx % cols, idx / cols);
+                    x = c * fw;
+                    y = r * fh;
+                    if style == "compact-center" {
+                        // centre each row
+                        let on_page = cap.min(ki - page * cap);
+                        let in_row = (on_page - r * cols).min(cols).max(1);
+                        x += (w - in_row * fw) / 2;
+                    }
+                }
+                x = (x + page * 30).min(w - fw).max(0);
+                y = (y + page * 30).min(h - fh).max(0);
+                out.push((x, y, fw, fh));
+            }
+        }
+        "cascade" => {
+            let (cw, ch) = (w * 7 / 10, h * 7 / 10);
+            let steps = (ki - 1).max(1);
+            let sx = ((w - cw) / steps).min(48);
+            let sy = ((h - ch) / steps).min(48);
+            for i in 0..ki {
+                out.push((i * sx, i * sy, cw, ch));
+            }
+        }
+        _ => {
+            // "grid": cells close to a 16:9 window.
+            let (cols, rows) = rbx_grid_dims(w, h, k);
+            for i in 0..k {
+                let (c, r) = ((i % cols) as i32, (i / cols) as i32);
+                let (x0, x1) = part(w, c, cols as i32);
+                let (y0, y1) = part(h, r, rows as i32);
+                out.push((x0, y0, x1 - x0, y1 - y0));
+            }
+        }
+    }
+    out
+}
+
+/// Tile `n` windows across `areas` (usable areas, in order). Each monitor takes `cap` windows
+/// before the next one is used; the last monitor takes any overflow. The whole layout is
+/// mirrored for the chosen corner. Returns one (x, y, w, h) per window, in window order.
+#[cfg(windows)]
+fn rbx_tile_layout(style: &str, areas: &[windows_sys::Win32::Foundation::RECT], n: usize, cap: usize, flip_x: bool, flip_y: bool, fw: i32, fh: i32) -> Vec<(i32, i32, i32, i32)> {
+    let mut out = Vec::with_capacity(n);
+    if areas.is_empty() {
+        return out;
+    }
+    let cap = cap.max(1);
+    let mut counts = vec![0usize; areas.len()];
+    for i in 0..n {
+        counts[(i / cap).min(areas.len() - 1)] += 1;
+    }
+    for (ai, wa) in areas.iter().enumerate() {
+        let k = counts[ai];
+        if k == 0 {
+            continue;
+        }
+        let (w, h) = (wa.right - wa.left, wa.bottom - wa.top);
+        for (x, y, cw, ch) in rbx_style_cells(style, w, h, k, fw, fh) {
+            let x = if flip_x { w - (x + cw) } else { x };
+            let y = if flip_y { h - (y + ch) } else { y };
+            out.push((wa.left + x, wa.top + y, cw, ch));
+        }
+    }
+    out
+}
+
+/// Thumbnail geometry for the Layout design picker.
+#[tauri::command]
+fn rbx_style_preview(style: String, w: i32, h: i32, k: usize, fw: i32, fh: i32) -> Vec<[i32; 4]> {
+    rbx_style_cells(&style, w.max(1), h.max(1), k, fw, fh).into_iter().map(|(x, y, cw, ch)| [x, y, cw, ch]).collect()
+}
+
+/// What auto sort would do with `n` windows on the chosen monitors (absolute screen coordinates).
+#[tauri::command]
+fn rbx_tile_preview(style: String, corner: String, monitors: Vec<String>, n: usize, cap: usize, fw: i32, fh: i32) -> Vec<[i32; 4]> {
+    #[cfg(windows)]
+    {
+        let areas = rbx_target_work_areas(&monitors);
+        return rbx_tile_layout(&style, &areas, n, cap, corner.ends_with("right"), corner.starts_with("bottom"), fw, fh)
+            .into_iter().map(|(x, y, w, h)| [x, y, w, h]).collect();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (style, corner, monitors, n, cap, fw, fh);
+        vec![]
+    }
+}
+
+fn read_usize_setting(key: &str, default: usize) -> usize {
+    let settings_path = data_dir().join("settings.json");
+    if let Ok(content) = fs::read_to_string(settings_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) {
+            if let Some(v) = val.get(key).and_then(|v| v.as_u64()) {
+                return (v as usize).max(1);
+            }
+        }
+    }
+    default
+}
+
+/// True when the window covers an entire monitor (fullscreen / borderless fullscreen).
+#[cfg(windows)]
+fn rbx_is_fullscreen(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO};
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    unsafe {
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        GetWindowRect(hwnd, &mut r);
+        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(hmon, &mut mi) == 0 {
+            return false;
+        }
+        // Real fullscreen matches the monitor exactly; our tiles carry ~8px invisible borders.
+        let m = mi.rcMonitor;
+        (r.left - m.left).abs() <= 2 && (r.top - m.top).abs() <= 2
+            && (r.right - m.right).abs() <= 2 && (r.bottom - m.bottom).abs() <= 2
+    }
+}
+
+/// Fullscreen as far as window DETECTION goes: a window Reiya tiled itself may fill a whole
+/// monitor (one window, no taskbar) but is still a normal window that must stay in the sort.
+#[cfg(windows)]
+fn rbx_is_unmanaged_fullscreen(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
+    if ROBLOX_SIZES.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&(hwnd as isize)) {
+        return false;
+    }
+    rbx_is_fullscreen(hwnd)
+}
+
+/// Visible bounds of a window. GetWindowRect includes the invisible ~8px resize border
+/// Windows 11 adds around every window, so sizes would look smaller than requested.
+#[cfg(windows)]
+fn rbx_visible_rect(hwnd: windows_sys::Win32::Foundation::HWND) -> windows_sys::Win32::Foundation::RECT {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe { GetWindowRect(hwnd, &mut r) };
+    let mut v = r;
+    const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
+    let hr = unsafe {
+        DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut v as *mut RECT as *mut _, std::mem::size_of::<RECT>() as u32)
+    };
+    if hr == 0 && v.right > v.left && v.bottom > v.top { v } else { r }
+}
+
+/// (left, top, right, bottom) invisible border widths of a window.
+#[cfg(windows)]
+fn rbx_insets(hwnd: windows_sys::Win32::Foundation::HWND) -> (i32, i32, i32, i32) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut w = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe { GetWindowRect(hwnd, &mut w) };
+    let v = rbx_visible_rect(hwnd);
+    (v.left - w.left, v.top - w.top, w.right - v.right, w.bottom - v.bottom)
+}
+
+#[cfg(windows)]
+fn rbx_enum_windows() -> Vec<windows_sys::Win32::Foundation::HWND> {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, IsIconic, IsWindowVisible, IsZoomed,
+    };
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let v = &mut *(lparam as *mut Vec<HWND>);
+        let mut buf = [0u16; 64];
+        let n = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if n > 0 && String::from_utf16_lossy(&buf[..n as usize]) == "WINDOWSCLIENT"
+            && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && IsZoomed(hwnd) == 0
+            && !rbx_is_unmanaged_fullscreen(hwnd)
+        {
+            v.push(hwnd);
+        }
+        1
+    }
+    let mut v: Vec<HWND> = Vec::new();
+    unsafe { EnumWindows(Some(cb), &mut v as *mut Vec<HWND> as LPARAM) };
+    v
+}
+
+/// Screen area + open Roblox windows, for the Reiya window canvas.
+#[tauri::command]
+fn get_roblox_windows() -> serde_json::Value {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, GetWindowTextW, GetWindowThreadProcessId,
+            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        };
+        let screen = unsafe {
+            serde_json::json!({
+                "x": GetSystemMetrics(SM_XVIRTUALSCREEN), "y": GetSystemMetrics(SM_YVIRTUALSCREEN),
+                "w": GetSystemMetrics(SM_CXVIRTUALSCREEN), "h": GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            })
+        };
+        let windows: Vec<serde_json::Value> = rbx_enum_windows().into_iter().map(|hwnd| {
+            let r = rbx_visible_rect(hwnd);
+            let mut pid = 0u32;
+            let mut title = [0u16; 128];
+            let n = unsafe {
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32)
+            };
+            serde_json::json!({
+                "hwnd": hwnd as isize, "pid": pid,
+                "title": String::from_utf16_lossy(&title[..n.max(0) as usize]),
+                "x": r.left, "y": r.top, "w": r.right - r.left, "h": r.bottom - r.top,
+            })
+        }).collect();
+        serde_json::json!({ "screen": screen, "windows": windows, "monitors": get_monitors() })
+    }
+    #[cfg(not(windows))]
+    {
+        serde_json::json!({ "screen": { "x": 0, "y": 0, "w": 1920, "h": 1080 }, "windows": [], "monitors": [] })
+    }
+}
+
+/// Move/resize one Roblox window from the canvas (below Roblox's own minimum if needed).
+#[tauri::command]
+fn set_roblox_window_rect(hwnd: i64, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_NOACTIVATE, SWP_NOSENDCHANGING, SWP_NOZORDER,
+        };
+        let hwnd = hwnd as isize;
+        if !rbx_enum_windows().iter().any(|e| *e as isize == hwnd) {
+            return Err("That Roblox window is no longer open.".into());
+        }
+        let (w, h) = (w.max(80), h.max(50));
+        // x/y/w/h are the VISIBLE bounds; add the invisible border back for the real window.
+        let (il, it, ir, ib) = rbx_insets(hwnd as HWND);
+        let (x, y, w, h) = (x - il, y - it, w + il + ir, h + it + ib);
+        unsafe {
+            SetWindowPos(hwnd as HWND, std::ptr::null_mut(), x, y, w, h,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+        }
+        ROBLOX_SIZES.lock().unwrap_or_else(|e| e.into_inner()).insert(hwnd, (w, h));
+    }
+    let _ = (hwnd, x, y, w, h);
+    Ok(())
+}
+
+fn read_free_resize_roblox() -> bool {
+    let settings_path = data_dir().join("settings.json");
+    if let Ok(content) = fs::read_to_string(settings_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) {
+            if let Some(v) = val.get("FreeResizeRoblox").and_then(|v| v.as_bool()) {
+                return v;
+            }
+        }
+    }
+    true // default: on
+}
+
+/// Lets the user drag the edges of Roblox windows below/above Roblox's own size limits.
+/// Roblox enforces its minimum through WM_GETMINMAXINFO; SetWindowPos with
+/// SWP_NOSENDCHANGING skips that check. This runs entirely outside the Roblox process.
+#[cfg(windows)]
+fn start_roblox_free_resize() {
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect, IsIconic,
+        IsWindow, IsZoomed, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING,
+        SWP_NOZORDER,
+    };
+
+    const BORDER: i32 = 8; // grab zone (px) around the window edge
+    const MIN_W: i32 = 120;
+    const MIN_H: i32 = 60;
+
+    fn is_roblox_window(hwnd: HWND) -> bool {
+        let mut buf = [0u16; 64];
+        let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        n > 0 && String::from_utf16_lossy(&buf[..n as usize]) == "WINDOWSCLIENT"
+    }
+
+    // Visible, windowed Roblox windows (excludes fullscreen/minimized/maximized).
+    fn roblox_windows() -> Vec<HWND> {
+        use windows_sys::Win32::Foundation::{BOOL, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible};
+        unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let v = &mut *(lparam as *mut Vec<HWND>);
+            if IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && IsZoomed(hwnd) == 0 && is_roblox_window(hwnd) {
+                if !rbx_is_unmanaged_fullscreen(hwnd) {
+                    v.push(hwnd);
+                }
+            }
+            1
+        }
+        let mut v: Vec<HWND> = Vec::new();
+        unsafe { EnumWindows(Some(cb), &mut v as *mut Vec<HWND> as LPARAM) };
+        v
+    }
+
+    type Holding = std::collections::HashMap<isize, (i32, i32, Option<(i32, i32)>, std::time::Instant)>;
+
+    /// Canvas mode: put one Roblox window into the first slot (designed in the Reiya canvas)
+    /// nobody is in. Returns the window's visible rect afterwards.
+    fn place_in_slot(hwnd: HWND, others: &[RECT], holding: &mut Holding) -> RECT {
+        // Work in VISIBLE bounds so slot sizes match what you see on screen.
+        let (il, it, ir, ib) = rbx_insets(hwnd);
+        let layout = read_roblox_layout();
+        let free_slot = layout.iter().find(|(sx, sy, sw, sh)| {
+            !others.iter().any(|o| {
+                let (cx, cy) = ((o.left + o.right) / 2, (o.top + o.bottom) / 2);
+                cx >= *sx && cx < sx + sw && cy >= *sy && cy < sy + sh
+            })
+        });
+        if let Some((sx, sy, sw, sh)) = free_slot {
+            let (ax, ay, aw, ah) = (*sx - il, *sy - it, *sw + il + ir, *sh + it + ib);
+            unsafe {
+                SetWindowPos(hwnd, std::ptr::null_mut(), ax, ay, aw, ah,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+            }
+            ROBLOX_SIZES.lock().unwrap_or_else(|e| e.into_inner()).insert(hwnd as isize, (aw, ah));
+            holding.insert(hwnd as isize, (ax, ay, Some((aw, ah)), std::time::Instant::now()));
+        }
+        rbx_visible_rect(hwnd)
+    }
+
+    /// Built-in mode: tile EVERY open Roblox window so they all fit on the chosen monitors.
+    fn tile_all(monitor_sel: &[String], corner: &str, style: &str, cap: usize, fw: i32, fh: i32, holding: &mut Holding, seen: &mut std::collections::HashSet<isize>) {
+        let mut wins = roblox_windows();
+        wins.sort_by_key(|h| { let mut pid = 0u32; unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(*h, &mut pid) }; pid });
+        if wins.is_empty() {
+            return;
+        }
+        let areas = rbx_target_work_areas(monitor_sel);
+        let cells = rbx_tile_layout(style, &areas, wins.len(), cap, corner.ends_with("right"), corner.starts_with("bottom"), fw, fh);
+        println!("[AutoSort] Tiling {} window(s) onto {} monitor(s), design: {}", wins.len(), areas.len(), style);
+        for (hwnd, (x, y, w, h)) in wins.iter().zip(cells) {
+            seen.insert(*hwnd as isize);
+            let (il, it, ir, ib) = rbx_insets(*hwnd);
+            let (ax, ay, aw, ah) = (x - il, y - it, w + il + ir, h + it + ib);
+            unsafe {
+                SetWindowPos(*hwnd, std::ptr::null_mut(), ax, ay, aw, ah,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+            }
+            ROBLOX_SIZES.lock().unwrap_or_else(|e| e.into_inner()).insert(*hwnd as isize, (aw, ah));
+            holding.insert(*hwnd as isize, (ax, ay, Some((aw, ah)), std::time::Instant::now()));
+        }
+    }
+
+    std::thread::spawn(|| {
+        let mut enabled = read_free_resize_roblox();
+        let mut auto_sort = read_bool_setting("AutoSortRoblox", false);
+        let mut corner = read_string_setting("AutoSortCorner", "top-left");
+        let mut monitor_sel = read_string_list_setting("AutoSortMonitors");
+        let mut sort_mode = read_string_setting("AutoSortMode", "builtin");
+        let mut max_per = read_usize_setting("AutoSortMaxPerMonitor", 6);
+        let mut style = read_string_setting("AutoSortStyle", "auto");
+        let mut fixed_w = read_usize_setting("AutoSortFixedW", 350) as i32;
+        let mut fixed_h = read_usize_setting("AutoSortFixedH", 335) as i32;
+        let mut seen: std::collections::HashSet<isize> = std::collections::HashSet::new();
+        let mut last_scan = std::time::Instant::now();
+        // Changing any sort setting re-sorts the windows that are already open.
+        let sort_sig = |auto: bool, mode: &str, corner: &str, mons: &[String], cap: usize, style: &str, fw: i32, fh: i32| {
+            format!("{}|{}|{}|{:?}|{}|{}|{}x{}|{:?}", auto, mode, corner, mons, cap, style, fw, fh, if mode == "canvas" { read_roblox_layout() } else { vec![] })
+        };
+        let mut last_sig = String::new();
+        let mut resort = false;
+        let mut last_dump = std::time::Instant::now();
+        let mut last_dump_text = String::new();
+        // Freshly sorted windows: Roblox moves/resizes its own window while it finishes
+        // loading, which would undo the sort. Hold the target spot for a while.
+        // hwnd -> (x, y, size to enforce if any, placed at)
+        let mut holding: std::collections::HashMap<isize, (i32, i32, Option<(i32, i32)>, std::time::Instant)> =
+            std::collections::HashMap::new();
+        let mut last_check = std::time::Instant::now();
+        // (hwnd, edges: left/right/top/bottom, start cursor, start rect)
+        let mut drag: Option<(isize, [bool; 4], POINT, RECT)> = None;
+        // Last rect we applied, and (hwnd, rect, release time) to re-assert after the
+        // mouse is released: Roblox's own resize loop snaps back to its minimum on release.
+        let mut last_applied: Option<(isize, RECT)> = None;
+        let mut settle: Option<(isize, RECT, std::time::Instant)> = None;
+        // Custom (width, height) per Roblox window, re-applied whenever Roblox reverts it
+        // (e.g. when the window is moved by its title bar).
+        loop {
+            let mut sizes = ROBLOX_SIZES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            std::thread::sleep(std::time::Duration::from_millis(if drag.is_some() || settle.is_some() || !sizes.is_empty() { 4 } else { 16 }));
+            let resizing = matches!(drag, Some((h, _, _, _)) if h != 0);
+            if enabled && !resizing && settle.is_none() && !sizes.is_empty() {
+                {
+                    let mut g = ROBLOX_SIZES.lock().unwrap_or_else(|e| e.into_inner());
+                    g.retain(|h, _| unsafe { IsWindow(*h as HWND) } != 0);
+                    sizes = g.clone();
+                }
+                for (h, (w, ht)) in sizes.iter() {
+                    let hwnd = *h as HWND;
+                    // Skip fullscreen, maximized and minimized windows.
+                    if rbx_is_fullscreen(hwnd) || unsafe { IsZoomed(hwnd) } != 0 || unsafe { IsIconic(hwnd) } != 0 {
+                        continue;
+                    }
+                    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                    unsafe { GetWindowRect(hwnd, &mut r) };
+                    if r.right - r.left != *w || r.bottom - r.top != *ht {
+                        unsafe {
+                            SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, *w, *ht,
+                                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+                        }
+                    }
+                }
+            }
+            if let Some((h, r, since)) = settle {
+                if since.elapsed() > std::time::Duration::from_millis(1500) {
+                    settle = None;
+                } else {
+                    unsafe {
+                        SetWindowPos(h as HWND, std::ptr::null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top,
+                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+                    }
+                }
+            }
+            if last_check.elapsed() >= std::time::Duration::from_millis(800) {
+                enabled = read_free_resize_roblox();
+                auto_sort = read_bool_setting("AutoSortRoblox", false);
+                corner = read_string_setting("AutoSortCorner", "top-left");
+                monitor_sel = read_string_list_setting("AutoSortMonitors");
+                sort_mode = read_string_setting("AutoSortMode", "builtin");
+                max_per = read_usize_setting("AutoSortMaxPerMonitor", 6);
+                style = read_string_setting("AutoSortStyle", "auto");
+                fixed_w = read_usize_setting("AutoSortFixedW", 350) as i32;
+                fixed_h = read_usize_setting("AutoSortFixedH", 335) as i32;
+                last_check = std::time::Instant::now();
+                let sig = sort_sig(auto_sort, &sort_mode, &corner, &monitor_sel, max_per, &style, fixed_w, fixed_h);
+                if !last_sig.is_empty() && sig != last_sig && auto_sort {
+                    resort = true;
+                }
+                last_sig = sig;
+            }
+            if !holding.is_empty() {
+                let mut cur = POINT { x: 0, y: 0 };
+                unsafe { GetCursorPos(&mut cur) };
+                let mouse_down = unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } as u16 & 0x8000 != 0;
+                holding.retain(|h, (x, y, size, since)| {
+                    let hwnd = *h as HWND;
+                    if since.elapsed() > std::time::Duration::from_secs(40) || unsafe { IsWindow(hwnd) } == 0 {
+                        return false;
+                    }
+                    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                    unsafe { GetWindowRect(hwnd, &mut r) };
+                    // The user grabbed the window: stop fighting them.
+                    if mouse_down && cur.x >= r.left && cur.x <= r.right && cur.y >= r.top && cur.y <= r.bottom {
+                        return false;
+                    }
+                    let (w, ht) = (r.right - r.left, r.bottom - r.top);
+                    let wrong_pos = (r.left - *x).abs() > 2 || (r.top - *y).abs() > 2;
+                    let wrong_size = size.map_or(false, |(sw, sh)| (w - sw).abs() > 2 || (ht - sh).abs() > 2);
+                    if wrong_pos || wrong_size {
+                        let (nw, nh) = size.unwrap_or((w, ht));
+                        unsafe {
+                            SetWindowPos(hwnd, std::ptr::null_mut(), *x, *y, nw, nh,
+                                SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+                        }
+                    }
+                    true
+                });
+            }
+            if last_dump.elapsed() >= std::time::Duration::from_millis(400) {
+                last_dump = std::time::Instant::now();
+                let d = rbx_debug_dump();
+                if d != last_dump_text {
+                    println!("[AutoSort] windows now:
+  {}", if d.is_empty() { "(none)".to_string() } else { d.clone() });
+                    last_dump_text = d;
+                }
+            }
+            if resort {
+                resort = false;
+                if sort_mode == "canvas" {
+                    // Re-place every open window in a stable order; each one only has to avoid
+                    // the windows already placed in this pass (not where they used to be).
+                    let mut wins = roblox_windows();
+                    wins.sort_by_key(|h| { let mut pid = 0u32; unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(*h, &mut pid) }; pid });
+                    println!("[AutoSort] Settings changed: re-sorting {} open window(s)", wins.len());
+                    let mut placed: Vec<RECT> = Vec::new();
+                    for &hwnd in &wins {
+                        seen.insert(hwnd as isize);
+                        let r = place_in_slot(hwnd, &placed, &mut holding);
+                        placed.push(r);
+                    }
+                } else {
+                    tile_all(&monitor_sel, &corner, &style, max_per, fixed_w, fixed_h, &mut holding, &mut seen);
+                }
+            }
+            if auto_sort && last_scan.elapsed() >= std::time::Duration::from_millis(150) {
+                last_scan = std::time::Instant::now();
+                let wins = roblox_windows();
+                seen.retain(|h| wins.contains(&(*h as HWND)));
+                let mut need_tile = false;
+                for &hwnd in &wins {
+                    if seen.contains(&(hwnd as isize)) {
+                        continue;
+                    }
+                    seen.insert(hwnd as isize);
+                    println!("[AutoSort] New Roblox window detected (mode: {})", sort_mode);
+                    if sort_mode == "canvas" {
+                        let others: Vec<RECT> = wins.iter().filter(|o| **o != hwnd).map(|o| rbx_visible_rect(*o)).collect();
+                        place_in_slot(hwnd, &others, &mut holding);
+                    } else {
+                        need_tile = true;
+                    }
+                }
+                if need_tile {
+                    // A new window changes the grid, so everything is re-tiled to keep it all on screen.
+                    tile_all(&monitor_sel, &corner, &style, max_per, fixed_w, fixed_h, &mut holding, &mut seen);
+                }
+            }
+            if !enabled {
+                ROBLOX_SIZES.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                drag = None;
+                continue;
+            }
+
+            let down = unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } as u16 & 0x8000 != 0;
+            let mut cur = POINT { x: 0, y: 0 };
+            unsafe { GetCursorPos(&mut cur) };
+
+            if !down {
+                if let (Some((h, _, _, _)), Some((lh, lr))) = (drag, last_applied) {
+                    if h != 0 && h == lh {
+                        settle = Some((h, lr, std::time::Instant::now()));
+                        ROBLOX_SIZES.lock().unwrap_or_else(|e| e.into_inner()).insert(h, (lr.right - lr.left, lr.bottom - lr.top));
+                    }
+                }
+                drag = None;
+                last_applied = None;
+                continue;
+            }
+            if settle.is_some() {
+                settle = None; // new press cancels the re-assert
+            }
+
+            if drag.is_none() {
+                let hwnd = unsafe { GetForegroundWindow() };
+                if hwnd.is_null() || !is_roblox_window(hwnd) || unsafe { IsIconic(hwnd) } != 0 || unsafe { IsZoomed(hwnd) } != 0 {
+                    continue;
+                }
+                let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                unsafe { GetWindowRect(hwnd, &mut r) };
+                // Only start when the press lands in the border band around the window edge.
+                let inside_outer = cur.x >= r.left - BORDER && cur.x <= r.right + BORDER
+                    && cur.y >= r.top - BORDER && cur.y <= r.bottom + BORDER;
+                let inside_inner = cur.x > r.left + BORDER && cur.x < r.right - BORDER
+                    && cur.y > r.top + BORDER && cur.y < r.bottom - BORDER;
+                if !inside_outer || inside_inner {
+                    // Remember "pressed elsewhere" so dragging into the border later doesn't start a resize.
+                    drag = Some((0, [false; 4], cur, r));
+                    continue;
+                }
+                let edges = [
+                    cur.x <= r.left + BORDER,
+                    cur.x >= r.right - BORDER,
+                    cur.y <= r.top + BORDER,
+                    cur.y >= r.bottom - BORDER,
+                ];
+                drag = Some((hwnd as isize, edges, cur, r));
+                continue;
+            }
+
+            if let Some((h, edges, start, r0)) = drag {
+                if h == 0 {
+                    continue;
+                }
+                let hwnd = h as HWND;
+                let (dx, dy) = (cur.x - start.x, cur.y - start.y);
+                let (mut l, mut t, mut r, mut b) = (r0.left, r0.top, r0.right, r0.bottom);
+                if edges[0] { l += dx; }
+                if edges[1] { r += dx; }
+                if edges[2] { t += dy; }
+                if edges[3] { b += dy; }
+                if r - l < MIN_W { if edges[0] { l = r - MIN_W } else { r = l + MIN_W } }
+                if b - t < MIN_H { if edges[2] { t = b - MIN_H } else { b = t + MIN_H } }
+                unsafe {
+                    SetWindowPos(hwnd, std::ptr::null_mut(), l, t, r - l, b - t,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+                }
+                last_applied = Some((h, RECT { left: l, top: t, right: r, bottom: b }));
+            }
+        }
+    });
+}
+
 #[cfg(windows)]
 fn sync_run_on_startup(enable: bool) {
     use winreg::{enums::{HKEY_CURRENT_USER, KEY_WRITE}, RegKey};
@@ -6766,6 +7625,9 @@ pub fn run() {
             // ── Re-opening Reiya brings back this window instead of a second copy ──
             #[cfg(windows)]
             listen_for_show_requests(app.handle().clone());
+
+            #[cfg(windows)]
+            start_roblox_free_resize();
 
             // ── System tray ───────────────────────────────────────────────
             {
@@ -7131,6 +7993,11 @@ pub fn run() {
             fetch_active_servers,
             fetch_place_details,
             get_multi_instance,
+            get_roblox_windows,
+            rbx_style_preview,
+            rbx_tile_preview,
+            get_monitors,
+            set_roblox_window_rect,
             set_multi_instance,
             get_favorites,
             get_recent_games,

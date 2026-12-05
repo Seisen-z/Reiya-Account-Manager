@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.2.6 - 2026-12-06
+
+### Added
+- New **Windows** page, right below Accounts, to resize and arrange your Roblox windows. It replaces the Roblox window options in Settings.
+- **Allow smaller Roblox windows:** drag the edges of a Roblox window to make it much smaller or bigger than Roblox normally allows. The size sticks when you move the window.
+- **Auto-sort Roblox windows** (off by default): new Roblox windows are placed for you, and changing a setting re-sorts the ones already open.
+- **Built-in auto sort** tiles every open window so they all fit on screen, however many you open. Choose the monitors to use, the corner to start from, and how many windows go on each screen before the next one is used.
+- 11 layout designs for built-in auto sort, each with a small preview of your screen: Automatic, Smart grid, Mixed rows, Compact (fixed size), Compact centered, Compact column, Rows, Columns, Main + side, Main + bottom and Cascade. The Compact designs keep a window size you set (350 x 335 by default).
+- **Canvas sort:** design your own layout on a true-size map of each monitor, including vertical ones. Add slots, drag them or type their exact size and position, and move them between monitors. New Roblox windows open into the first free slot, and "Apply to open windows" moves the ones already open.
+- A read-only preview on the Windows page shows what built-in auto sort will do, and you can try it with any number of windows.
+
+### Improved
+- Windows are sized by what you see on screen, not by the invisible border Windows adds around them, so slot sizes match the real window and neighbours sit flush.
+- New Roblox windows are held in their spot while Roblox finishes loading, so the sort is not undone.
+
 ## v1.2.5 - 2026-12-01
 
 ### Improved

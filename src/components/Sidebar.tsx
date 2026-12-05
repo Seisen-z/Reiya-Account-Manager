@@ -16,6 +16,7 @@ const NAV_GROUPS = [
   { label: "nav_group_play", items: [
     { to: "/",             id: "home",         Icon: IcHome },
     { to: "/accounts",     id: "accounts",     Icon: IcAccounts },
+    { to: "/windows",      id: "windows",      Icon: IcWindows },
   ] },
   { label: "nav_group_tools", items: [
     { to: "/hub",          id: "hub",          Icon: IcHub },
@@ -364,6 +365,9 @@ function IcHome() {
 }
 function IcAccounts() {
   return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="6" cy="5.5" r="2.5"/><path d="M1 14c0-2.5 2-4 5-4s5 1.5 5 4"/><path d="M11.5 2.5a2.5 2.5 0 010 5M15 14c0-2-1.5-3.3-3.5-3.7"/></svg>;
+}
+function IcWindows() {
+  return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5.5 14h5M8 11.5V14"/></svg>;
 }
 function IcHub() {
   return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><polygon points="8,1.5 10.2,6 15,6.5 11.5,10 12.5,15 8,12.5 3.5,15 4.5,10 1,6.5 5.8,6"/></svg>;
