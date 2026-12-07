@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.7 - 2026-12-08
+
+### Added
+- **Auto-sort toggle on Home:** switch Roblox window auto-sort on or off from the top right of the Home page. It uses the same setting as the Windows page.
+
 ## v1.2.6 - 2026-12-06
 
 ### Added

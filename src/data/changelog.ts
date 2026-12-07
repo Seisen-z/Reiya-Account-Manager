@@ -40,6 +40,12 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.2.7", date: "2026-12-08", title: "Auto-sort toggle on Home",
+    changes: [
+      { kind: "new", text: "Switch Roblox window auto-sort on or off from the top right of the Home page. It uses the same setting as the Windows page." },
+    ],
+  },
+  {
     version: "1.2.5", date: "2026-12-01", title: "No more false \"Login expired\", and a clear account limit",
     changes: [
       { kind: "improved", text: "When your plan's account limit is reached, Add Account is greyed out and tells you why. Remove an account or upgrade to add another." },

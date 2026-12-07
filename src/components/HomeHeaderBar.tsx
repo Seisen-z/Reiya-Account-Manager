@@ -19,6 +19,8 @@ import {
 import { Account, Session } from "../pages/Home";
 import { AddAccountDisclosure } from "./AddAccountDisclosure";
 import Tooltip from "./ui/Tooltip";
+import { invoke } from "@tauri-apps/api/core";
+import { ToggleSwitch } from "../pages/Settings";
 
 /** A status pill. Pass onClick to make it a button. */
 function StatusPill({ icon, children, tone = "neutral", onClick, title, className }: {
@@ -100,6 +102,21 @@ export const HomeHeaderBar: FC<{
   const moreRef = useRef<HTMLDivElement>(null);
   const invalidCount = accounts.length - validCookies;
 
+  // Auto-sort Roblox windows quick toggle (same AutoSortRoblox setting as the Windows page).
+  const [autoSort, setAutoSort] = useState(false);
+  const settingsRef = useRef<any>({});
+  useEffect(() => {
+    invoke<any>("get_settings").then(d => { settingsRef.current = d ?? {}; setAutoSort(!!d?.AutoSortRoblox); }).catch(() => {});
+  }, []);
+  const toggleAutoSort = (v: boolean) => {
+    setAutoSort(v);
+    invoke<any>("get_settings").then(d => {
+      const next = { ...(d ?? settingsRef.current), AutoSortRoblox: v };
+      settingsRef.current = next;
+      return invoke("save_settings", { settings: next });
+    }).catch(() => setAutoSort(!v));
+  };
+
   // Close the "More" menu when clicking anywhere else or pressing Escape.
   useEffect(() => {
     if (!moreOpen) return;
@@ -171,6 +188,13 @@ export const HomeHeaderBar: FC<{
             <LoaderIcon size={10} style={{ animation: "spin 1s linear infinite" }} /> {t("login_open")}
           </span>
         )}
+
+        <Tooltip content={t("auto_sort_roblox_desc")} position="bottom">
+          <div style={{ display: "flex", alignItems: "center", gap: 8, height: 32, padding: "0 10px", borderRadius: 9, background: "var(--g03)", border: "1px solid var(--g06)" }}>
+            <span style={{ fontSize: 11.5, fontWeight: 800, color: "var(--t2)", whiteSpace: "nowrap" }}>{t("auto_sort_roblox")}</span>
+            <ToggleSwitch value={autoSort} onChange={toggleAutoSort} />
+          </div>
+        </Tooltip>
 
         <div ref={moreRef} style={{ position: "relative" }}>
           <button
