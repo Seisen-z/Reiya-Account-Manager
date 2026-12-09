@@ -3837,14 +3837,14 @@ async fn prepare_reiya_executable(app: &AppHandle, win: &tauri::WebviewWindow) -
 
     let installed_ver = if status.needs_update || status.exe_path.is_none() {
         let latest = normalized_version_hash(&status.latest_version.ok_or("Could not resolve latest Roblox version")?)?;
-        let active_before_download = read_installed_version()
-            .filter(|version| reiya_player(version).is_some());
+        // Auto-update is on and the build isn't pinned (see `auto_update` above),
+        // so switch to the new build once it's downloaded.
         let _ = win.emit_to(win.label(), "launch-progress", LaunchProgressPayload {
             status: format!("Update found — downloading {}...", &latest[..latest.len().min(24)]),
             percent: 10,
         });
-        install_roblox_for_launch(app, win, &latest, active_before_download.is_none()).await?;
-        active_before_download.unwrap_or(latest)
+        install_roblox_for_launch(app, win, &latest, true).await?;
+        latest
     } else {
         status.installed_version.ok_or("Could not resolve installed Roblox version")?
     };

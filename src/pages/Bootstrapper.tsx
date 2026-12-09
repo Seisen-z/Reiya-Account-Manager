@@ -255,7 +255,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
               <button onClick={() => checkUpdate()} disabled={checking || installing} className="glow-btn" style={ghostBtnStyle(checking || installing)}>
                 <RefreshIcon size={12} />{checking ? t("checking") : t("bsp_check_updates")}
               </button>
-              <button onClick={() => startInstall(undefined, undefined, !isInstalled)} disabled={installing || checking} className="glow-btn"
+              <button onClick={() => startInstall(undefined, undefined, true)} disabled={installing || checking} className="glow-btn"
                 title={isInstalled && !needsUpdate ? t("bsp_reinstall_tip") : undefined}
                 style={{
                   ...ghostBtnStyle(installing || checking),
@@ -448,7 +448,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
                       <button onClick={() => useInstalledVersion(customVersionHash)} style={{ ...smallBtn("green"), padding: "7px 12px" }}>Switch instantly</button>
                     )}
                     <button
-                      onClick={() => startInstall(installMode === "custom" ? customVersionHash : undefined, channel, !isInstalled)}
+                      onClick={() => startInstall(installMode === "custom" ? customVersionHash : undefined, channel, installMode !== "custom" || !isInstalled)}
                       disabled={installing || checking || customMissing}
                       className="glow-btn"
                       style={{

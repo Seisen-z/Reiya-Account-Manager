@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.8 - 2026-12-09
+
+### Fixed
+- Roblox auto-update now actually switches to the new build. Before, launching an account (or pressing Update on the Bootstrapper page) downloaded the new version but kept running the old one. Pinned builds are still never replaced.
+
 ## v1.2.7 - 2026-12-08
 
 ### Added

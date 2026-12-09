@@ -40,6 +40,12 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.2.8", date: "2026-12-09", title: "Roblox auto-update uses the new build",
+    changes: [
+      { kind: "fixed", text: "Roblox auto-update now switches to the new build right away. Before, launching an account or pressing Update on the Bootstrapper page only downloaded it and kept running the old one. Pinned builds are still never replaced." },
+    ],
+  },
+  {
     version: "1.2.7", date: "2026-12-08", title: "Auto-sort toggle on Home",
     changes: [
       { kind: "new", text: "Switch Roblox window auto-sort on or off from the top right of the Home page. It uses the same setting as the Windows page." },
