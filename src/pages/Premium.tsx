@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { cloudPreferenceSnapshot } from "../lib/cloudRestorePreferences";
-import { useFreeAccountLimit, PLANS, type PlanId } from "../lib/useAccountPlan";
+import { useFreeAccountLimit, PLANS, formatAccountCount, type PlanId } from "../lib/useAccountPlan";
 
 type Status = {
   premium: boolean;
@@ -44,7 +44,7 @@ const PLAN_FEATURES: Record<PlanId, string[]> = {
   business: ["Up to 50 saved accounts", "Encrypted cloud backup", "Automatic backups every 30 minutes", "Restore your accounts on another PC"],
 };
 const COMPARE_ROWS: { label: string; value: (p: PlanId) => string | boolean }[] = [
-  { label: "Saved accounts", value: p => String(PLANS[p].accounts) },
+  { label: "Saved accounts", value: p => formatAccountCount(PLANS[p].accounts) },
   { label: "Multi-launch & game search", value: () => true },
   { label: "Encrypted local storage", value: () => true },
   { label: "Encrypted cloud backup", value: p => PLANS[p].cloud },
@@ -320,7 +320,7 @@ export default function Premium() {
         <section style={{ padding: 20, borderRadius: 22, background: "var(--g01)", border: "1px solid var(--g06)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
             <h2 style={{ fontSize: 17, fontWeight: 900, margin: 0, color: "var(--t1)", flex: 1 }}>{title}</h2>
-            {status?.premium && <Badge color={ORANGE}>{PLANS[currentPlan].name.toUpperCase()} · {PLANS[currentPlan].accounts} ACCOUNTS</Badge>}
+            {status?.premium && <Badge color={ORANGE}>{PLANS[currentPlan].name.toUpperCase()} · {Number.isFinite(PLANS[currentPlan].accounts) ? `${PLANS[currentPlan].accounts} ACCOUNTS` : "UNLIMITED ACCOUNTS"}</Badge>}
           </div>
           {checking && !status && <p role="status" style={{ color: "var(--t2)" }}>Checking your saved Premium key.</p>}
           {statusError && (

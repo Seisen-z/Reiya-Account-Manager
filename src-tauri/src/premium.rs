@@ -374,7 +374,7 @@ async fn authenticate(c: &Credentials, name: &str) -> Result<Authorization, Stri
 }
 fn public_status(a: &Authorization) -> Value {
     let plan = crate::normalize_plan(true, a.plan.as_deref());
-    json!({"premium":true,"plan":plan,"account_limit":crate::plan_account_limit(plan),"profile_id":a.profile_id,"display_name":a.display_name,"expires_at":a.expires_at})
+    json!({"premium":true,"plan":plan,"account_limit":crate::plan_account_limit_json(plan),"profile_id":a.profile_id,"display_name":a.display_name,"expires_at":a.expires_at})
 }
 /// Cloud backup is part of the Business plan.
 fn require_cloud(a: &Authorization) -> Result<(), String> {
@@ -406,7 +406,7 @@ pub async fn premium_activate(key: String, display_name: String) -> Result<Value
 #[tauri::command]
 pub async fn premium_status() -> Result<Value, String> {
     if !credentials_path().exists() {
-        return Ok(json!({"premium":false,"state":"free","plan":"free","account_limit":crate::plan_account_limit("free")}));
+        return Ok(json!({"premium":false,"state":"free","plan":"free","account_limit":crate::plan_account_limit_json("free")}));
     }
     let c = load_credentials()?;
     let mut state = api(
@@ -421,7 +421,7 @@ pub async fn premium_status() -> Result<Value, String> {
     let plan = crate::normalize_plan(premium, state["plan"].as_str());
     if let Some(obj) = state.as_object_mut() {
         obj.insert("plan".into(), json!(plan));
-        obj.insert("account_limit".into(), json!(crate::plan_account_limit(plan)));
+        obj.insert("account_limit".into(), crate::plan_account_limit_json(plan));
     }
     Ok(state)
 }

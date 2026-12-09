@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.9 - 2026-12-09
+
+### Improved
+- New account limits: Free holds 20 accounts, Pro holds 50, and Business has no limit. Accounts you already have are never removed.
+
 ## v1.2.8 - 2026-12-09
 
 ### Fixed

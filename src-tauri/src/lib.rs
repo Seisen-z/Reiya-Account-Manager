@@ -519,9 +519,10 @@ pub struct SessionRecord {
 static ACCOUNTS_IO: Mutex<()> = Mutex::new(());
 
 // Account limits per plan. Existing accounts are never removed; limits only stop adding more.
-const FREE_ACCOUNT_LIMIT: usize = 10;
-const PRO_ACCOUNT_LIMIT: usize = 25;
-const BUSINESS_ACCOUNT_LIMIT: usize = 50;
+const FREE_ACCOUNT_LIMIT: usize = 20;
+const PRO_ACCOUNT_LIMIT: usize = 50;
+/// Business has no account limit.
+const BUSINESS_ACCOUNT_LIMIT: usize = usize::MAX;
 
 /// Premium plan name from the server ("pro" or "business"). Premium without a plan
 /// (licences sold before plans existed) counts as Business.
@@ -538,6 +539,14 @@ pub(crate) fn plan_account_limit(plan: &str) -> usize {
         "pro" => PRO_ACCOUNT_LIMIT,
         "business" => BUSINESS_ACCOUNT_LIMIT,
         _ => FREE_ACCOUNT_LIMIT,
+    }
+}
+
+/// The limit as sent to the UI: `null` means unlimited.
+pub(crate) fn plan_account_limit_json(plan: &str) -> serde_json::Value {
+    match plan_account_limit(plan) {
+        BUSINESS_ACCOUNT_LIMIT => serde_json::Value::Null,
+        limit => serde_json::json!(limit),
     }
 }
 
@@ -571,11 +580,7 @@ async fn with_account_capacity<T>(
             if let Some(access) = entitlement.as_ref() {
                 let limit = access.clone()?;
                 if exceeds_account_limit(accounts.iter().map(|a| a.user_id), incoming, limit) {
-                    return Err(if limit >= BUSINESS_ACCOUNT_LIMIT {
-                        format!("Business plan account limit reached. Business holds up to {limit} accounts.")
-                    } else {
-                        format!("Pro plan account limit reached. Upgrade to Business to add more than {limit} accounts.")
-                    });
+                    return Err(format!("Pro plan account limit reached. Upgrade to Business to add more than {limit} accounts."));
                 }
                 return edit(accounts);
             }
@@ -8075,8 +8080,8 @@ mod tests {
 
     #[test]
     fn account_capacity_counts_only_new_user_ids() {
-        use super::{exceeds_account_limit, FREE_ACCOUNT_LIMIT};
-        let limit = FREE_ACCOUNT_LIMIT; // 10
+        use super::exceeds_account_limit;
+        let limit = 10;
 
         assert!(!exceeds_account_limit(1..10, &[10, 10], limit));
         assert!(exceeds_account_limit(1..10, &[10, 11], limit));
@@ -8092,13 +8097,14 @@ mod tests {
     fn plans_have_the_right_account_limits() {
         use super::{normalize_plan, plan_account_limit};
 
-        assert_eq!(plan_account_limit(normalize_plan(false, Some("business"))), 10);
-        assert_eq!(plan_account_limit(normalize_plan(true, Some("pro"))), 25);
-        assert_eq!(plan_account_limit(normalize_plan(true, Some(" PRO "))), 25);
-        assert_eq!(plan_account_limit(normalize_plan(true, Some("business"))), 50);
+        assert_eq!(plan_account_limit(normalize_plan(false, Some("business"))), 20);
+        assert_eq!(plan_account_limit(normalize_plan(true, Some("pro"))), 50);
+        assert_eq!(plan_account_limit(normalize_plan(true, Some(" PRO "))), 50);
+        assert_eq!(plan_account_limit(normalize_plan(true, Some("business"))), usize::MAX);
         // Premium sold before plans existed (no plan from the server) counts as Business
-        assert_eq!(plan_account_limit(normalize_plan(true, None)), 50);
-        assert_eq!(plan_account_limit(normalize_plan(true, Some("unknown"))), 50);
+        assert_eq!(plan_account_limit(normalize_plan(true, None)), usize::MAX);
+        assert_eq!(plan_account_limit(normalize_plan(true, Some("unknown"))), usize::MAX);
+        assert!(super::plan_account_limit_json("business").is_null());
     }
 
     use super::*;

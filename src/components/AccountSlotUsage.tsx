@@ -3,7 +3,7 @@ import { useLanguage } from "../context/LanguageContext";
 import { PLANS, type PlanId } from "../lib/useAccountPlan";
 
 /**
- * "4 of 10 accounts · Free" under the Add account button. When the plan is full it also says to
+ * "4 of 20 accounts · Free" under the Add account button. When the plan is full it also says to
  * remove an account, plus an upgrade link unless the plan is already Business.
  */
 export function AccountSlotUsage({ used, limit, premium, plan, compact = false }: {
@@ -20,7 +20,7 @@ export function AccountSlotUsage({ used, limit, premium, plan, compact = false }
     : null;
   return (
     <div style={{ fontSize: 10, fontWeight: 600, color: full ? "#FB923C" : "var(--t2)", marginTop: 3, textAlign: "right" }}>
-      {used} of {limit} accounts{known ? ` · ${PLANS[known].name}` : ""}
+      {Number.isFinite(limit) ? `${used} of ${limit} accounts` : `${used} accounts · Unlimited`}{known ? ` · ${PLANS[known].name}` : ""}
       {compact && upgrade && <> · {upgrade}</>}
       {full && !compact && (
         <div style={{ fontWeight: 500, color: "var(--t3)", marginTop: 1 }}>
