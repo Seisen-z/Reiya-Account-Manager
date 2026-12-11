@@ -286,39 +286,19 @@ pub async fn download_update(app: tauri::AppHandle, url: String, version: String
     Ok(())
 }
 
-/// Install the downloaded update: re-verify the file, start the silent installer, and exit.
-/// The installer reopens Reiya on the new version.
+/// Install the downloaded update: re-verify the file, open the Reiya update window, and exit.
+/// The update window runs the installer, checks the result and then opens the new Reiya.
 #[tauri::command]
 pub fn install_pending_update() -> Result<(), String> {
     let pending = read_pending_update()
         .ok_or_else(|| "The downloaded update is missing or damaged. Please download it again.".to_string())?;
     let installer = std::path::PathBuf::from(&pending.installer);
-    let work_dir = installer.parent().ok_or_else(|| "Invalid update location.".to_string())?.to_path_buf();
     let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let failed_marker = data_dir().join("update_failed.txt");
 
-    // The NSIS installer starts the installed executable with /R, even when the
-    // update changes its filename. On failure, reopen the previous executable.
-    let script = format!(
-        "@echo off\r\ntimeout /t 2 /nobreak >nul\r\nstart /wait \"\" \"{tmp}\" /S /R\r\nif errorlevel 1 (\r\n  echo Installer exited with code %errorlevel%>\"{marker}\"\r\n  if exist \"{exe}\" start \"\" \"{exe}\"\r\n) else (\r\n  del \"{marker}\" >nul 2>&1\r\n  del \"{pending}\" >nul 2>&1\r\n)\r\ndel \"%~0\"\r\n",
-        tmp = installer.display(),
-        marker = failed_marker.display(),
-        exe = current_exe.display(),
-        pending = pending_update_path().display(),
-    );
-    let script_path = work_dir.join("reiya_updater.bat");
-    fs::write(&script_path, &script).map_err(|e| e.to_string())?;
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("cmd")
-            .args(["/C", &script_path.to_string_lossy()])
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .spawn()
-            .map_err(|e| format!("Failed to start updater helper: {}", e))?;
-    }
-
+    // A copy of this program opens the Reiya update window, runs the installer while showing
+    // progress, checks the result and only then opens the new Reiya.
+    start_update_window(&installer, &current_exe)
+        .map_err(|e| format!("Could not open the update window: {e}"))?;
     std::process::exit(0);
 }
 
@@ -338,6 +318,254 @@ pub fn take_update_failure_marker() -> Option<String> {
     detail
 }
 
+
+// ── Update window ─────────────────────────────────────────────────────────────
+// A copy of this program (so the installed files can be replaced) shows live progress while the
+// real installer runs silently, checks the result, then opens the new Reiya.
+
+pub(crate) struct UpdaterArgs {
+    installer: std::path::PathBuf,
+    target_exe: std::path::PathBuf,
+}
+
+static UPDATER_MODE: std::sync::OnceLock<UpdaterArgs> = std::sync::OnceLock::new();
+
+/// `--updater <installer> <installed exe>` marks this process as the update window.
+pub(crate) fn updater_args() -> Option<UpdaterArgs> {
+    let mut args = std::env::args().skip(1);
+    if args.next()? != "--updater" {
+        return None;
+    }
+    Some(UpdaterArgs { installer: args.next()?.into(), target_exe: args.next()?.into() })
+}
+
+fn start_update_window(installer: &std::path::Path, current_exe: &std::path::Path) -> Result<(), String> {
+    let dir = std::env::temp_dir().join(format!("reiya-updater-{}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let copy = dir.join("reiya-updater.exe");
+    fs::copy(current_exe, &copy).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new(&copy)
+            .arg("--updater").arg(installer).arg(current_exe)
+            .creation_flags(0x0000_0008 | 0x0000_0200) // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (installer, copy);
+        Err("The update window is only available on Windows.".into())
+    }
+}
+
+/// Runs this process as the update window instead of the normal app.
+pub(crate) fn run_updater(mut context: tauri::Context, args: UpdaterArgs) {
+    let _ = UPDATER_MODE.set(args);
+    if let Some(window) = context.config_mut().app.windows.first_mut() {
+        window.title = "Reiya Update".into();
+        window.width = 640.0;
+        window.height = 540.0;
+        window.min_width = None;
+        window.min_height = None;
+        window.resizable = false;
+        window.maximizable = false;
+        window.decorations = false;
+        window.center = true;
+    }
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            updater_mode, updater_install, updater_launch, updater_close
+        ])
+        .run(context)
+        .expect("Reiya update window could not start");
+}
+
+#[derive(serde::Serialize)]
+pub struct UpdaterInfo {
+    version: String,
+    from: String,
+}
+
+/// `Some` only in the update window; the normal app gets `None` and shows its usual UI.
+#[tauri::command]
+pub fn updater_mode() -> Option<UpdaterInfo> {
+    UPDATER_MODE.get()?;
+    let version = fs::read_to_string(pending_update_path()).ok()
+        .and_then(|t| serde_json::from_str::<PendingUpdate>(&t).ok())
+        .map(|p| p.version)
+        .unwrap_or_default();
+    Some(UpdaterInfo { version, from: APP_VERSION.to_string() })
+}
+
+fn folder_size(dir: &std::path::Path) -> u64 {
+    let mut total = 0;
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            total += if meta.is_dir() { folder_size(&entry.path()) } else { meta.len() };
+        }
+    }
+    total
+}
+
+fn installed_exe(target: &std::path::Path) -> Option<std::path::PathBuf> {
+    if target.is_file() {
+        return Some(target.to_path_buf());
+    }
+    let dir = target.parent()?;
+    ["reiya-account-manager.exe", "Reiya Account Manager.exe"]
+        .iter().map(|n| dir.join(n)).find(|p| p.is_file())
+}
+
+fn run_update(app: AppHandle, installer: std::path::PathBuf, target: std::path::PathBuf) -> Result<(), String> {
+    use std::time::{Duration, Instant};
+    let progress = |phase: &str, done: u64, total: u64, speed: f64| {
+        let _ = app.emit("updater-progress", serde_json::json!({"phase": phase, "done": done, "total": total, "speed": speed}));
+    };
+
+    // Debug builds only: `--updater demo demo` plays the whole sequence without installing anything.
+    #[cfg(debug_assertions)]
+    if installer.as_os_str() == "demo" {
+        let total = 140_000_000u64;
+        for step in 0..=100u64 { progress("prepare", step, 100, 0.0); std::thread::sleep(Duration::from_millis(12)); }
+        for step in 0..=200u64 {
+            progress("install", total * step / 200, total, 38_000_000.0);
+            std::thread::sleep(Duration::from_millis(35));
+        }
+        for step in 0..=40u64 { progress("check", step, 40, 0.0); std::thread::sleep(Duration::from_millis(40)); }
+        progress("done", 1, 1, 0.0);
+        return Ok(());
+    }
+
+    // 1. Prepare: the download is checked again (hash + signature) right before it runs.
+    progress("prepare", 0, 100, 0.0);
+    let pending = read_pending_update()
+        .filter(|p| std::path::Path::new(&p.installer) == installer.as_path())
+        .ok_or("The downloaded update is missing or damaged. Please download it again.")?;
+    // The installer must not start while the old Reiya is still closing (up to 15 s).
+    let mut sys = sysinfo::System::new();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut step = 0u64;
+    loop {
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        let running = sys.processes().values().any(|p| p.exe().is_some_and(|e| e == target.as_path()));
+        step = (step + 4).min(100);
+        progress("prepare", step, 100, 0.0);
+        if (!running && step >= 100) || Instant::now() > deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+
+    // 2. Install: the real installer runs silently; this window is the only interface.
+    let dir = target.parent().ok_or("Invalid install location.")?.to_path_buf();
+    let expected = folder_size(&dir).max(60_000_000);
+    let before = folder_size(&dir);
+    let began = Instant::now();
+    let mut cmd = std::process::Command::new(&installer);
+    cmd.arg("/S");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("Could not start the installer: {e}"))?;
+
+    // Progress only moves forward in small steps so no part of the bar is skipped. Real growth of
+    // the install folder and an elapsed-time estimate both pull it along.
+    let step_limit = (expected / 200).max(1);
+    let (mut shown, mut last_at, mut speed) = (0u64, Instant::now(), 0f64);
+    progress("install", 0, expected, 0.0);
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        let grown = folder_size(&dir).saturating_sub(before);
+        let elapsed = began.elapsed().as_secs_f64();
+        let timed = (expected as f64 * 0.9 * (1.0 - (-elapsed / 8.0).exp())) as u64;
+        let target_bytes = grown.max(timed).min(expected / 100 * 97);
+        let next = target_bytes.min(shown + step_limit).max(shown);
+        let now = Instant::now();
+        let seconds = now.duration_since(last_at).as_secs_f64().max(0.001);
+        let instant = (next - shown) as f64 / seconds;
+        speed = if speed == 0.0 { instant } else { speed * 0.8 + instant * 0.2 };
+        shown = next;
+        last_at = now;
+        progress("install", shown, expected, speed);
+    };
+    if !status.success() {
+        let detail = format!("Installer exited with code {}", status.code().unwrap_or(-1));
+        let _ = fs::write(data_dir().join("update_failed.txt"), &detail);
+        return Err(format!("The installer stopped. {detail}."));
+    }
+    for i in 1..=40u64 {
+        progress("install", shown + (expected - shown) * i / 40, expected, speed);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+
+    // 3. Check files: the new program must be in place before Reiya is opened.
+    for step in 1..=40 {
+        progress("check", step, 40, 0.0);
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let exe = installed_exe(&target).ok_or("Reiya was installed, but its program file could not be found.")?;
+    if fs::metadata(&exe).map(|m| m.len()).unwrap_or(0) < 1_000_000 {
+        return Err("The installed program looks incomplete.".into());
+    }
+    let _ = fs::remove_file(data_dir().join("update_failed.txt"));
+    let _ = fs::remove_file(pending_update_path());
+    let _ = fs::remove_file(&pending.installer);
+    progress("done", 1, 1, 0.0);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn updater_install(app: AppHandle) -> Result<(), String> {
+    let args = UPDATER_MODE.get().ok_or("Not in update mode.")?;
+    let (installer, target) = (args.installer.clone(), args.target_exe.clone());
+    tauri::async_runtime::spawn_blocking(move || run_update(app, installer, target))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Opens the installed Reiya, then closes this window and removes the temporary copy of itself.
+#[tauri::command]
+pub fn updater_launch(app: AppHandle) -> Result<(), String> {
+    let args = UPDATER_MODE.get().ok_or("Not in update mode.")?;
+    #[cfg(debug_assertions)]
+    if args.installer.as_os_str() == "demo" {
+        app.exit(0);
+        return Ok(());
+    }
+    let exe = installed_exe(&args.target_exe).ok_or("Reiya is not installed.")?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new(&exe)
+            .creation_flags(0x0000_0008 | 0x0000_0200)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+            if dir.file_name().is_some_and(|n| n.to_string_lossy().starts_with("reiya-updater-")) {
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", &format!("timeout /t 3 /nobreak >nul & rmdir /s /q \"{}\"", dir.display())])
+                    .creation_flags(0x0800_0000)
+                    .spawn();
+            }
+        }
+    }
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn updater_close(app: AppHandle) {
+    app.exit(0);
+}
 
 #[cfg(test)]
 mod tests {

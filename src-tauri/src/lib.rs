@@ -7948,11 +7948,16 @@ async fn generate_accounts(
 pub fn run() {
     install_panic_logger();
 
+    let context = tauri::generate_context!();
+    // `--updater ...`: this process is the update window, not the app.
+    if let Some(args) = updater::updater_args() {
+        return updater::run_updater(context, args);
+    }
+
     // Prevent multiple instances — shows a dialog and exits if one is already open.
     #[cfg(windows)]
     let _instance_mutex = acquire_single_instance_mutex();
 
-    let context = tauri::generate_context!();
     #[cfg(windows)]
     {
         if let Err(error) = storage_paths::migrate_windows_data(&context.config().identifier) {
@@ -8393,6 +8398,7 @@ pub fn run() {
             updater::install_pending_update,
             updater::get_app_version,
             updater::take_update_failure_marker,
+            updater::updater_mode,
             edit_account,
             bulk_apply_launch_preset,
             copy_account_password,

@@ -2,8 +2,21 @@ import { motion, AnimatePresence } from "motion/react";
 import { useUpdate } from "../context/UpdateContext";
 import { useLanguage } from "../context/LanguageContext";
 
-const GREEN = "#22C55E";
-const BLUE = "#60A5FA";
+const GREEN = "#34D399";
+const BLOCK_COLS = 20;
+
+/** A fixed shuffle so the blocks light up in a scattered order, like the Reiya update window. */
+const BLOCK_ORDER = (() => {
+  let seed = 7;
+  const order = Array.from({ length: BLOCK_COLS * 2 }, (_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    const j = seed % (i + 1);
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+})();
+const BLUE = "var(--accent)";
 const RED = "#F87171";
 
 function fmtMB(bytes: number) {
@@ -18,6 +31,7 @@ export function UpdateCard() {
   const visible = status !== "idle";
   const accent = status === "ready" || status === "installing" ? GREEN : status === "error" ? RED : BLUE;
   const pct = Math.max(0, Math.min(100, Math.round(progress.percent)));
+  const lit = new Set(BLOCK_ORDER.slice(0, Math.round((pct / 100) * BLOCK_ORDER.length)));
 
   return (
     <AnimatePresence>
@@ -34,7 +48,7 @@ export function UpdateCard() {
             aria-live="polite"
             style={{
               marginBottom: 10, padding: "11px 12px", borderRadius: 11,
-              background: `${accent}12`, border: `1px solid ${accent}45`,
+              background: `color-mix(in srgb, ${accent} 7%, transparent)`, border: `1px solid color-mix(in srgb, ${accent} 26%, transparent)`,
             }}
           >
             {/* Title */}
@@ -54,15 +68,19 @@ export function UpdateCard() {
             {/* Body */}
             {(status === "downloading" || status === "available") && (
               <>
-                <div style={{ height: 6, borderRadius: 99, background: "var(--g06)", overflow: "hidden", marginTop: 9 }}>
-                  <motion.div
-                    initial={false}
-                    animate={{ width: `${pct}%` }}
-                    transition={{ duration: 0.25, ease: "easeOut" }}
-                    style={{ height: "100%", borderRadius: 99, background: accent, boxShadow: `0 0 8px ${accent}88` }}
-                  />
+                <div style={{ display: "grid", gridTemplateColumns: `repeat(${BLOCK_COLS}, 1fr)`, gap: 2, marginTop: 9 }}>
+                  {Array.from({ length: BLOCK_COLS * 2 }, (_, i) => (
+                    <i
+                      key={i}
+                      style={{
+                        aspectRatio: "1", borderRadius: 2, display: "block",
+                        background: lit.has(i) ? accent : "var(--surface-3)",
+                        transition: "background-color .35s ease",
+                      }}
+                    />
+                  ))}
                 </div>
-                <div style={{ fontSize: 9.5, color: "var(--t3)", marginTop: 6, fontVariantNumeric: "tabular-nums" }}>
+                <div style={{ fontSize: 9.5, color: "var(--t3)", marginTop: 6, fontVariantNumeric: "tabular-nums", fontFamily: '"Cascadia Mono", Consolas, monospace' }}>
                   {progress.total > 0
                     ? `${fmtMB(progress.downloaded)} / ${fmtMB(progress.total)} · ${t("updc_keep_using")}`
                     : t("updc_starting")}
@@ -79,7 +97,7 @@ export function UpdateCard() {
                     width: "100%", marginTop: 9, height: 30, borderRadius: 8, border: "none",
                     background: GREEN, color: "#07080a", fontSize: 11.5, fontWeight: 900, cursor: "pointer",
                     display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontFamily: "inherit",
-                    boxShadow: `0 4px 14px ${GREEN}40`,
+                    boxShadow: "0 4px 14px rgba(52,211,153,.25)",
                   }}
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">

@@ -40,6 +40,14 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.3.1", date: "2026-12-12", title: "New update experience",
+    changes: [
+      { kind: "new", text: "Updating now opens a Reiya update window with live progress (prepare, install, check files). Reiya opens again only after the update has finished installing and been checked." },
+      { kind: "improved", text: "The update card in the sidebar has a new look with a block progress grid, and it explains what will happen when you restart." },
+    ],
+  },
+
+  {
     version: "1.3.0", date: "2026-12-12", title: "Account Generator",
     changes: [
       { kind: "new", text: "Account Generator (Tools, first in the list): creates Roblox alt accounts for you and adds them straight to your account list. It handles the human-verification step automatically and works with both Roblox signup layouts." },
