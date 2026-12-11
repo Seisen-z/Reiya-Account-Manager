@@ -19,9 +19,10 @@ const NAV_GROUPS = [
     { to: "/windows",      id: "windows",      Icon: IcWindows },
   ] },
   { label: "nav_group_tools", items: [
-    { to: "/hub",          id: "hub",          Icon: IcHub },
-    { to: "/bootstrapper", id: "bootstrapper", Icon: IcBootstrapper },
-    { to: "/utilities",    id: "utilities",    Icon: IcGrid },
+    { to: "/account-generator", id: "account_generator", Icon: IcGenerate },
+    { to: "/hub",               id: "hub",               Icon: IcHub },
+    { to: "/bootstrapper",      id: "bootstrapper",      Icon: IcBootstrapper },
+    { to: "/utilities",         id: "utilities",         Icon: IcGrid },
   ] },
   { label: "nav_group_you", items: [
     { to: "/premium",      id: "premium",      Icon: IcPremium },
@@ -391,4 +392,7 @@ function IcSettings() {
 }
 function IcChangelog() {
   return <LuScrollText {...NAV_ICON} />;
+}
+function IcGenerate() {
+  return <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M5.5 8h5M8 5.5v5"/></svg>;
 }

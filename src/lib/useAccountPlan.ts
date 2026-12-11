@@ -45,6 +45,8 @@ export function useFreeAccountLimit() {
  */
 export function useAccountPlan() {
   const freeLimit = useFreeAccountLimit();
+  // `tauri dev` skips plan limits (the backend does the same). Never true in a release build.
+  const devUnlimited = import.meta.env.DEV && import.meta.env.VITE_REIYA_DEV_QUOTAS !== "1";
   const [premium, setPremium] = useState<boolean | null>(null);
   const [plan, setPlan] = useState<PlanId | null>(null);
   const [planLimit, setPlanLimit] = useState<number | null>(null);
@@ -80,5 +82,6 @@ export function useAccountPlan() {
   }, []);
 
   // `limit` is the account limit that applies right now (the Free limit until the plan is known).
+  if (devUnlimited) return { limit: Infinity, premium: true, plan: "business" as PlanId };
   return { limit: planLimit ?? freeLimit, premium, plan };
 }

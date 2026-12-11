@@ -21,6 +21,7 @@ const translations: Record<string, Record<string, string>> = {
     hub: "Hub",
     utilities: "Utilities",
     bootstrapper: "Bootstrapper",
+    account_generator: "Generate",
     theme: "Theme",
     settings: "Settings",
     dashboard: "DASHBOARD",

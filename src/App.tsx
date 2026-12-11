@@ -8,6 +8,7 @@ import Sidebar      from "./components/Sidebar";
 import Home         from "./pages/Home";
 import Accounts     from "./pages/Accounts";
 const Hub = lazy(() => import("./pages/Hub"));
+const AccountGenerator = lazy(() => import("./pages/AccountGenerator"));
 const Utilities = lazy(() => import("./pages/Utilities"));
 const Settings = lazy(() => import("./pages/Settings"));
 const WindowsPage = lazy(() => import("./pages/Windows"));
@@ -36,6 +37,7 @@ const PAGE_LABELS: Record<string, string> = {
   "/theme":        "Customizing Themes",
   "/settings":     "In Settings",
   "/changelog":    "Viewing Changelog",
+  "/account-generator": "Generating Accounts",
 };
 
 function AppContent() {
@@ -76,6 +78,7 @@ function AppContent() {
             <Route path="/theme"        element={<ThemePage />} />
             <Route path="/settings"     element={<Settings />} />
             <Route path="/changelog"    element={<Changelog />} />
+            <Route path="/account-generator" element={<AccountGenerator />} />
             <Route path="*"             element={<Navigate to="/" replace />} />
           </Routes>
           </Suspense>

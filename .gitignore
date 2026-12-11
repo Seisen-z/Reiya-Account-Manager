@@ -17,3 +17,10 @@ supabase/.temp/
 .env.*
 !.env.example
 Reiya-Website.md
+
+# Frozen generator (built by scripts/build_generator.py)
+src-tauri/generator/*
+!src-tauri/generator/.gitkeep
+scripts/.pyinstaller/
+scripts/__pycache__/
+scripts/.venv-generator/

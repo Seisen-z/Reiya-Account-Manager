@@ -40,6 +40,18 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.3.0", date: "2026-12-12", title: "Account Generator",
+    changes: [
+      { kind: "new", text: "Account Generator (Tools, first in the list): creates Roblox alt accounts for you and adds them straight to your account list. It handles the human-verification step automatically and works with both Roblox signup layouts." },
+      { kind: "new", text: "Live progress while an account is being created, then a details card with the username, password, combo and shortcuts to the Roblox profile. A Stop button ends a run at any time." },
+      { kind: "new", text: "Recently Generated: your latest generated accounts are saved on this PC with their passwords, so you can find them again after closing Reiya. The password is also saved with the account in your list." },
+      { kind: "new", text: "Generator limits by plan: Free creates 1 account every 3 days, Pro 2 every day, Business 5 every 5 hours. A timer card shows when you can generate again, and generating is blocked when your account list is already full." },
+      { kind: "improved", text: "Everything the generator needs is now included in Reiya itself, so there is nothing extra to install. It uses the Chrome already on your PC and runs hidden in the background." },
+      { kind: "fixed", text: "Online users now show correctly again on Home and the Accounts page." },
+      { kind: "fixed", text: "The Online now count in the sidebar counts people who actually have Reiya open, not just installs." },
+    ],
+  },
+  {
     version: "1.2.9", date: "2026-12-09", title: "Bigger account limits",
     changes: [
       { kind: "improved", text: "Free now holds 20 accounts, Pro holds 50, and Business has no account limit. Accounts you already have are never removed." },

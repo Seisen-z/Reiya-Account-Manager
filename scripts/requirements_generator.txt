@@ -1,0 +1,5 @@
+# Runtime dependencies of generate_accounts.py. They are frozen into the app's installer by
+# scripts/build_generator.py, so users never need Python. Update versions here to ship new ones.
+DrissionPage>=4.1.0
+requests>=2.32.0
+Pillow>=10.0.0

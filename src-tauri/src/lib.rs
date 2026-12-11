@@ -555,6 +555,117 @@ fn get_free_account_limit() -> usize {
     FREE_ACCOUNT_LIMIT
 }
 
+// ── Account generator quotas ──────────────────────────────────────────────────
+
+/// Debug builds (`tauri dev`) skip plan limits and generator cooldowns so features can be
+/// tested freely. Set REIYA_DEV_QUOTAS=1 to test the real quotas. Never true in release builds.
+fn dev_unlimited() -> bool {
+    cfg!(debug_assertions) && std::env::var("REIYA_DEV_QUOTAS").map(|v| v != "1").unwrap_or(true)
+}
+
+/// Accounts per generate and seconds to wait between generates, by plan.
+fn generator_quota(plan: &str) -> (u32, i64) {
+    match plan {
+        "pro" => (2, 24 * 3600),
+        "business" => (5, 5 * 3600),
+        _ => (1, 3 * 24 * 3600),
+    }
+}
+
+fn generator_cooldown_label(plan: &str) -> &'static str {
+    match plan {
+        "pro" => "day",
+        "business" => "5 hours",
+        _ => "3 days",
+    }
+}
+
+fn format_wait(secs: i64) -> String {
+    let (d, h, m) = (secs / 86_400, (secs % 86_400) / 3600, (secs % 3600) / 60);
+    if d > 0 { format!("{d}d {h}h") }
+    else if h > 0 { format!("{h}h {m}m") }
+    else { format!("{}m", m.max(1)) }
+}
+
+fn generator_state_path() -> PathBuf {
+    data_dir().join("generator_state.json")
+}
+
+fn read_last_generation() -> Option<chrono::DateTime<Utc>> {
+    let text = fs::read_to_string(generator_state_path()).ok()?;
+    let v: serde_json::Value = serde_json::from_str(clean_bom(&text)).ok()?;
+    chrono::DateTime::parse_from_rfc3339(v["last_run_at"].as_str()?)
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
+}
+
+fn record_generation_now() {
+    let v = serde_json::json!({ "last_run_at": Utc::now().to_rfc3339() });
+    let _ = atomic_write(&generator_state_path(), v.to_string());
+}
+
+/// Current plan; anything that cannot be verified counts as Free.
+async fn current_plan() -> &'static str {
+    match premium::premium_status().await {
+        Ok(status) if status["premium"] == true => normalize_plan(true, status["plan"].as_str()),
+        _ => "free",
+    }
+}
+
+struct GeneratorStatus {
+    plan: &'static str,
+    per_run: u32,
+    cooldown_secs: i64,
+    wait_secs: i64,
+    existing: usize,
+    limit: Option<usize>,
+    allowed: u32,
+}
+
+/// What this user may generate right now: plan quota, cooldown, and room in the list.
+async fn generator_status(wanted: u32) -> GeneratorStatus {
+    if dev_unlimited() {
+        let existing = {
+            let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
+            load_stored_unlocked().len()
+        };
+        return GeneratorStatus {
+            plan: "business", per_run: 10, cooldown_secs: 0, wait_secs: 0,
+            existing, limit: None, allowed: wanted.min(10),
+        };
+    }
+    let plan = current_plan().await;
+    let (per_run, cooldown_secs) = generator_quota(plan);
+    let wait_secs = read_last_generation()
+        .map(|t| (cooldown_secs - (Utc::now() - t).num_seconds()).clamp(0, cooldown_secs))
+        .unwrap_or(0);
+    let existing = {
+        let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
+        load_stored_unlocked().len()
+    };
+    let limit = match plan_account_limit(plan) {
+        BUSINESS_ACCOUNT_LIMIT => None,
+        l => Some(l),
+    };
+    let room = limit.map(|l| l.saturating_sub(existing)).unwrap_or(usize::MAX);
+    let allowed = (wanted.min(per_run) as usize).min(room) as u32;
+    GeneratorStatus { plan, per_run, cooldown_secs, wait_secs, existing, limit, allowed }
+}
+
+#[tauri::command]
+async fn get_generator_status(count: u32) -> serde_json::Value {
+    let st = generator_status(count).await;
+    serde_json::json!({
+        "plan": st.plan,
+        "per_run": st.per_run,
+        "cooldown_secs": st.cooldown_secs,
+        "wait_secs": st.wait_secs,
+        "existing": st.existing,
+        "limit": st.limit,
+        "allowed": st.allowed,
+    })
+}
+
 /// Adding `incoming` grows the saved account list past `limit`.
 fn exceeds_account_limit(existing: impl Iterator<Item = i64>, incoming: &[i64], limit: usize) -> bool {
     let mut ids: std::collections::HashSet<_> = existing.collect();
@@ -574,7 +685,9 @@ async fn with_account_capacity<T>(
         {
             let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
             let accounts = read_stored_for_write_unlocked()?;
-            if !exceeds_account_limit(accounts.iter().map(|a| a.user_id), incoming, FREE_ACCOUNT_LIMIT) {
+            if dev_unlimited()
+                || !exceeds_account_limit(accounts.iter().map(|a| a.user_id), incoming, FREE_ACCOUNT_LIMIT)
+            {
                 return edit(accounts);
             }
             if let Some(access) = entitlement.as_ref() {
@@ -1751,7 +1864,7 @@ fn get_live_sessions(tracker: tauri::State<'_, SessionTracker>) -> Vec<SessionDt
         .values()
         .filter(|p| {
             let name = p.name().to_string_lossy().to_lowercase();
-            name == "robloxplayerbeta.exe" || name == "roblox"
+            name == "robloxplayerbeta.exe" || name == "roblox.exe" || name == "roblox"
         })
         .map(|p| {
             let pid = p.pid().as_u32();
@@ -1840,7 +1953,7 @@ fn kill_all_sessions(tracker: tauri::State<'_, SessionTracker>) -> u32 {
     let mut killed = 0u32;
     for proc in sys.processes().values() {
         let name = proc.name().to_string_lossy().to_lowercase();
-        if name == "robloxplayerbeta.exe" || name == "roblox" {
+        if name == "robloxplayerbeta.exe" || name == "roblox.exe" || name == "roblox" {
             proc.kill();
             killed += 1;
         }
@@ -7592,6 +7705,246 @@ fn install_panic_logger() {
     }));
 }
 
+// ── Account Generator ─────────────────────────────────────────────────────────
+
+#[derive(Serialize, Clone)]
+struct AccountGenProgress {
+    account: u32,
+    of: u32,
+    status: String,
+    username: Option<String>,
+}
+
+/// Ends Chrome processes left over from earlier generations. Only processes started with one of
+/// the generator's own profile folders (...\\ReiyaGen\\ChromeProfiles\\...) are touched, so the
+/// user's normal Chrome is never closed.
+fn kill_stale_generator_chrome() -> usize {
+    let mut sys = System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let mut killed = 0;
+    for proc in sys.processes().values() {
+        let ours = proc.cmd().iter().any(|a| {
+            let a = a.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
+            a.contains("reiyagen\\chromeprofiles")
+        });
+        if ours && proc.kill() {
+            killed += 1;
+        }
+    }
+    if killed > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(1200)); // let Chrome release its profile lock
+    }
+    killed
+}
+
+/// Only one generation at a time: two runs would fight over the same Chrome profiles.
+static GENERATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Process id of the running generator script (0 when none) and whether the user asked to stop.
+static GEN_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static GEN_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct GeneratingGuard;
+impl Drop for GeneratingGuard {
+    fn drop(&mut self) {
+        GEN_PID.store(0, std::sync::atomic::Ordering::SeqCst);
+        GENERATING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Stops the running generation: ends the script and the generator's own Chrome windows.
+#[tauri::command]
+fn stop_generation() {
+    use std::sync::atomic::Ordering;
+    GEN_STOP.store(true, Ordering::SeqCst);
+    let pid = GEN_PID.load(Ordering::SeqCst);
+    if pid != 0 {
+        let mut cmd = std::process::Command::new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let _ = cmd.output();
+    }
+    kill_stale_generator_chrome();
+}
+
+#[tauri::command]
+async fn generate_accounts(
+    app: tauri::AppHandle,
+    count: u32,
+    password: String,
+    prefix: String,
+) -> Result<Vec<BulkAddResult>, String> {
+    use std::process::Stdio;
+
+    if GENERATING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err("A generation is already running. Wait for it to finish.".into());
+    }
+    let _generating = GeneratingGuard;
+    kill_stale_generator_chrome();
+
+    // Enforce plan quota, cooldown and list room before touching Roblox.
+    let st = generator_status(count).await;
+    if st.wait_secs > 0 {
+        return Err(format!(
+            "You can generate again in {}. The {} plan allows {} account{} every {}.",
+            format_wait(st.wait_secs),
+            st.plan,
+            st.per_run,
+            if st.per_run == 1 { "" } else { "s" },
+            generator_cooldown_label(st.plan),
+        ));
+    }
+    if st.allowed == 0 {
+        return Err(format!(
+            "Your account list is full ({}/{}). Remove some accounts or upgrade your plan to generate more.",
+            st.existing,
+            st.limit.map(|l| l.to_string()).unwrap_or_else(|| "∞".into())
+        ));
+    }
+    let count = st.allowed;
+    let mut cooldown_started = false;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::process::Command;
+
+    // Installed builds ship the generator as a bundled program (Python and its libraries are
+    // frozen inside it), so nothing needs installing. Dev builds fall back to the script.
+    let resource_dir = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let bundled = resource_dir.join("generator").join("generate_accounts").join("generate_accounts.exe");
+    let (program, script_arg): (std::path::PathBuf, Option<std::path::PathBuf>) = if bundled.exists() {
+        (bundled, None)
+    } else {
+        let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("scripts")
+            .join("generate_accounts.py");
+        if !dev.exists() {
+            return Err("The account generator is missing from this installation. Reinstall Reiya.".into());
+        }
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        (std::path::PathBuf::from(python), Some(dev))
+    };
+    let openrouter_key = std::env::var("OPENROUTER_KEY").unwrap_or_default();
+
+    let mut cmd = Command::new(&program);
+    if let Some(script) = &script_arg {
+        cmd.arg(script);
+    }
+    cmd.arg("--count").arg(count.to_string())
+        .arg("--password").arg(&password)
+        .arg("--prefix").arg(&prefix)
+        .arg("--openrouter-key").arg(&openrouter_key)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    // Hide the console window on Windows so it doesn't flash over the UI
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+
+    let mut child = cmd.spawn()
+        .map_err(|e| format!("Could not start the account generator: {e}"))?;
+
+    GEN_STOP.store(false, std::sync::atomic::Ordering::SeqCst);
+    GEN_PID.store(child.id().unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
+    let stdout = child.stdout.take().ok_or("Could not capture stdout")?;
+    let mut lines = BufReader::new(stdout).lines();
+    let mut imported: Vec<BulkAddResult> = Vec::new();
+    let mut entitlement = None;
+
+    while let Ok(Some(line)) = lines.next_line().await {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        match val.get("type").and_then(|t| t.as_str()) {
+            Some("progress") => {
+                let _ = app.emit(
+                    "account-gen-progress",
+                    AccountGenProgress {
+                        account: val.get("account").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                        of: val.get("of").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                        status: val.get("status").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        username: val.get("username").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                    },
+                );
+            }
+            Some("cookie") => {
+                if let Some(cookie) = val.get("cookie").and_then(|v| v.as_str()) {
+                    let account = val.get("account").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let gen_name = val.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let _ = app.emit("account-gen-progress", AccountGenProgress {
+                        account: account as u32,
+                        of: count,
+                        status: "Adding account to your list...".into(),
+                        username: Some(gen_name.clone()),
+                    });
+                    // Import right away so the account shows on Home without waiting for the whole run.
+                    let clean = clean_cookie(cookie);
+                    let stored: Result<AccountDto, String> = if clean.is_empty() {
+                        Err("Empty or invalid cookie".into())
+                    } else if let Some((user, rotated)) = fetch_user_info(&clean).await {
+                        store_validated_account(user, rotated.unwrap_or(clean), true, &mut entitlement).await
+                    } else {
+                        Err("Cookie invalid or expired".into())
+                    };
+                    match stored {
+                        Ok(acc) => {
+                            // Keep the generated password with the account so it is never lost.
+                            let _ = save_account_password(acc.user_id, password.clone());
+                            let _ = app.emit("account-gen-cookie", serde_json::json!({
+                                "account": account,
+                                "username": acc.username,
+                                "user_id": acc.user_id,
+                                "display_name": acc.display_name,
+                                "avatar_url": acc.avatar_url,
+                            }));
+                            let _ = app.emit("accounts-updated", ());
+                            if !cooldown_started {
+                                record_generation_now();
+                                cooldown_started = true;
+                            }
+                            imported.push(BulkAddResult {
+                                preview: String::new(),
+                                success: true,
+                                username: Some(acc.username),
+                                error: None,
+                            });
+                        }
+                        Err(error) => {
+                            let _ = app.emit("account-gen-error", serde_json::json!({
+                                "account": account,
+                                "username": gen_name,
+                                "message": format!("Account was created but could not be added to your list: {error}"),
+                            }));
+                            imported.push(BulkAddResult {
+                                preview: String::new(),
+                                success: false,
+                                username: None,
+                                error: Some(error),
+                            });
+                        }
+                    }
+                }
+            }
+            Some("error") => {
+                let _ = app.emit("account-gen-error", serde_json::json!({
+                    "account": val.get("account").and_then(|v| v.as_u64()).unwrap_or(0),
+                    "username": val.get("username").and_then(|v| v.as_str()).unwrap_or(""),
+                    "message": val.get("message").and_then(|v| v.as_str()).unwrap_or("Unknown error"),
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    let _ = child.wait().await;
+    if GEN_STOP.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return Err("Generation stopped.".into());
+    }
+    Ok(imported)
+}
+
 pub fn run() {
     install_panic_logger();
 
@@ -7745,7 +8098,7 @@ pub fn run() {
                     let mut running_tracker_ids = HashMap::new();
                     for proc in sys.processes().values() {
                         let name = proc.name().to_string_lossy().to_lowercase();
-                        if name == "robloxplayerbeta.exe" || name == "roblox" {
+                        if name == "robloxplayerbeta.exe" || name == "roblox.exe" || name == "roblox" {
                             let cmd = proc.cmd();
                             if let Some(bt_id) = extract_browser_tracker_id(cmd) {
                                 running_tracker_ids.insert(bt_id, proc.pid().as_u32());
@@ -7770,7 +8123,7 @@ pub fn run() {
                                 let mut is_running = false;
                                 if let Some(proc) = sys.processes().get(&sysinfo_pid) {
                                     let name = proc.name().to_string_lossy().to_lowercase();
-                                    if name == "robloxplayerbeta.exe" || name == "roblox" {
+                                    if name == "robloxplayerbeta.exe" || name == "roblox.exe" || name == "roblox" {
                                         is_running = true;
                                     }
                                 }
@@ -7830,7 +8183,7 @@ pub fn run() {
                                 if let Ok(started) = DateTime::parse_from_rfc3339(&info.start_time) {
                                     let mut candidates = sys.processes().values().filter(|process| {
                                         let name = process.name().to_string_lossy().to_lowercase();
-                                        (name == "robloxplayerbeta.exe" || name == "roblox")
+                                        (name == "robloxplayerbeta.exe" || name == "roblox.exe" || name == "roblox")
                                             && !matched.contains(&process.pid().as_u32())
                                             && extract_browser_tracker_id(process.cmd()).is_none()
                                             && process.start_time() as i64 >= started.timestamp() - 2
@@ -7971,6 +8324,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            generate_accounts,
+            stop_generation,
+            get_generator_status,
             premium::premium_refund_check, premium::premium_refund_ack, premium::premium_activate, premium::premium_status, premium::premium_backup,
             premium::premium_backups, premium::premium_restore, premium::premium_restore_preferences, premium::premium_restart, premium::premium_deactivate,
             greet,
