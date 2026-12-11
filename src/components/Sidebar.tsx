@@ -5,7 +5,6 @@ import { useUpdate } from "../context/UpdateContext";
 import { useLanguage } from "../context/LanguageContext";
 import RateBanner from "./RateBanner";
 import { KofiButton, KofiIcon } from "./KofiButton";
-import { UpdateCard } from "./UpdateCard";
 import Tooltip from "./ui/Tooltip";
 import { LuCrown, LuPalette, LuScrollText, LuSettings } from "react-icons/lu";
 import { KOFI_URL } from "../lib/links";
@@ -192,7 +191,6 @@ export default function Sidebar() {
       <div style={{ flex: 1, minHeight: 12 }} />
 
       {/* Update progress (only while an update is available/downloading/ready) */}
-      <UpdateCard />
 
       {/* Support */}
       <KofiButton />

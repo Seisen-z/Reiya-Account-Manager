@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { UpdateSettings } from "../components/UpdateWatcher";
 import { invoke } from "@tauri-apps/api/core";
 import { useNavigate } from "react-router-dom";
 import { useLanguage } from "../context/LanguageContext";
@@ -364,6 +365,7 @@ export default function Settings() {
       {/* Settings content — 2 col grid */}
       <div className="scroll" style={{ flex: 1, padding: "20px 28px 24px" }}>
         {activeTab === "app" && <DataSecurityCard />}
+        {activeTab === "app" && <div style={{ maxWidth: 1100, marginBottom: 14 }}><UpdateSettings /></div>}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, maxWidth: 1100 }}>
           {settings && sections.map((section: any) => (
             <div key={section.id} style={{

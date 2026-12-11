@@ -37,6 +37,8 @@ interface UpdateContextType {
   error: string;
   startDownload: () => void;
   restartToUpdate: () => void;
+  /** Manual "Check for updates". Resolves true when a newer version exists. */
+  checkNow: () => Promise<boolean>;
 }
 
 const UpdateContext = createContext<UpdateContextType>({
@@ -49,13 +51,15 @@ const UpdateContext = createContext<UpdateContextType>({
   error: "",
   startDownload: () => {},
   restartToUpdate: () => {},
+  checkNow: async () => false,
 });
 
 export function useUpdate() {
   return useContext(UpdateContext);
 }
 
-const CHECK_EVERY_MS = 60 * 60 * 1000; // hourly while Reiya is open
+const FIRST_CHECK_MS = 8_000; // shortly after launch
+const CHECK_EVERY_MS = 4 * 60 * 60 * 1000; // then every 4 hours while Reiya is open
 
 export function UpdateProvider({ children }: { children: ReactNode }) {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
@@ -82,7 +86,13 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     setError("");
     setProgress({ percent: 0, downloaded: 0, total: 0 });
     invoke("download_update", { url: info.download_url, version: info.version })
-      .then(() => setStatus("ready"))
+      .then(() => {
+        setStatus("ready");
+        // Like Noir: once downloaded and verified, hand over to Setup straight away.
+        statusRef.current = "installing";
+        setStatus("installing");
+        invoke("install_pending_update").catch(e => { setError(String(e)); setStatus("error"); });
+      })
       .catch(e => { setError(String(e)); setStatus("error"); });
   }, []);
 
@@ -92,29 +102,25 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     invoke("install_pending_update").catch(e => { setError(String(e)); setStatus("error"); });
   }, []);
 
-  const check = useCallback(async () => {
+  const check = useCallback(async (): Promise<boolean> => {
     const s = statusRef.current;
-    if (s === "downloading" || s === "installing") return;
+    if (s === "downloading" || s === "installing") return false;
     try {
       const info = await invoke<UpdateInfo>("check_for_update");
-      if (!info.has_update) return;
+      if (!info.has_update) return false;
       infoRef.current = info;
       setUpdateInfo(info);
       // Already have this version downloaded and ready, or waiting on Try again? Keep it.
-      if ((s === "ready" || s === "error") && targetRef.current === info.version) return;
+      if ((s === "ready" || s === "error") && targetRef.current === info.version) return true;
       setTargetVersion(info.version);
-      const pending = await invoke<string | null>("get_pending_update").catch(() => null);
-      if (pending === info.version) {
-        setStatus("ready");
-        setProgress(p => ({ ...p, percent: 100 }));
-      } else if (lastInstallFailed.current) {
+      if (lastInstallFailed.current) {
         setStatus("error");
       } else {
-        setStatus("available");
-        startDownload(); // download quietly in the background
+        setStatus("available"); // wait for "Update now"
       }
-    } catch { /* offline or server error: try again next time */ }
-  }, [startDownload]);
+      return true;
+    } catch { return false; /* offline or server error: try again next time */ }
+  }, []);
 
   // Live download progress from the backend
   useEffect(() => {
@@ -137,26 +143,19 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
         lastInstallFailed.current = true;
         setError(`The last update didn't install (${failed}).`);
       }
-      // An update downloaded earlier is still waiting to be installed
-      const pending = await invoke<string | null>("get_pending_update").catch(() => null);
-      if (pending) {
-        setTargetVersion(pending);
-        setStatus("ready");
-        setProgress({ percent: 100, downloaded: 0, total: 0 });
-      }
-      await check();
       setChecking(false);
     })();
 
+    const first = setTimeout(() => { void check(); }, FIRST_CHECK_MS);
     const timer = setInterval(() => { void check(); }, CHECK_EVERY_MS);
-    return () => clearInterval(timer);
+    return () => { clearTimeout(first); clearInterval(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
     <UpdateContext.Provider value={{
       updateInfo, currentVersion, checking, status, targetVersion, progress, error,
-      startDownload, restartToUpdate,
+      startDownload, restartToUpdate, checkNow: check,
     }}>
       {children}
     </UpdateContext.Provider>

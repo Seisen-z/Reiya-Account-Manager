@@ -24,6 +24,7 @@ import SecuritySetup from "./pages/SecuritySetup";
 import VaultUnlock   from "./pages/VaultUnlock";
 import { BootstrapperProvider } from "./context/BootstrapperContext";
 import { SavedGamesProvider } from "./context/SavedGamesContext";
+import { UpdateWatcher } from "./components/UpdateWatcher";
 import { UpdateProvider } from "./context/UpdateContext";
 import { useLanguage } from "./context/LanguageContext";
 
@@ -216,6 +217,7 @@ export default function App() {
         <ThemeProvider>
           <ToastProvider>
             <AppInner />
+            <UpdateWatcher />
           </ToastProvider>
         </ThemeProvider>
       </LanguageProvider>

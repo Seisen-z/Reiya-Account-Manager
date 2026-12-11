@@ -40,10 +40,12 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
-    version: "1.3.1", date: "2026-12-12", title: "New update experience",
+    version: "1.3.2", date: "2026-12-12", title: "New update experience",
     changes: [
-      { kind: "new", text: "Updating now opens a Reiya update window with live progress (prepare, install, check files). Reiya opens again only after the update has finished installing and been checked." },
-      { kind: "improved", text: "The update card in the sidebar has a new look with a block progress grid, and it explains what will happen when you restart." },
+      { kind: "new", text: "Updates now work like Noir: Reiya checks shortly after launch and every few hours, and shows an \"Update now\" notice when a new version is out." },
+      { kind: "new", text: "A full-screen update window with a block progress grid shows the download, then Reiya Setup installs the update, checks the files and only then opens Reiya again." },
+      { kind: "new", text: "Settings > App has an Updates section with a Check for updates button." },
+      { kind: "improved", text: "The update card in the sidebar was removed in favour of the new update window." },
     ],
   },
 

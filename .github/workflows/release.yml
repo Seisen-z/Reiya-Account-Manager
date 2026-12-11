@@ -95,6 +95,18 @@ jobs:
           echo "path=$EXE" >> $GITHUB_OUTPUT
           echo "name=$(basename "$EXE")" >> $GITHUB_OUTPUT
 
+      - name: Build Reiya Setup (the window that installs updates)
+        id: wrapper
+        shell: bash
+        run: |
+          # The real NSIS installer is packed inside Reiya Setup, which shows the progress window,
+          # installs silently, checks the files and only then reopens Reiya (same flow as Noir).
+          export REIYA_INSTALLER="$(cd "$(dirname "${{ steps.installer.outputs.path }}")" && pwd)/${{ steps.installer.outputs.name }}"
+          (cd setup && npx --yes @tauri-apps/cli@2 build --no-bundle)
+          SETUP="setup/src-tauri/target/release/reiya-setup.exe"
+          test -f "$SETUP"
+          echo "path=$SETUP" >> $GITHUB_OUTPUT
+
       - name: Sign installer for the in-app updater
         shell: bash
         env:
@@ -104,7 +116,7 @@ jobs:
             echo "UPDATE_SIGNING_KEY secret is not set; refusing to publish an unsigned release." >&2
             exit 1
           fi
-          EXE="${{ steps.installer.outputs.path }}"
+          EXE="${{ steps.wrapper.outputs.path }}"
           DEST="ReiyaAccountManager-$VERSION-setup.exe"
           cp "$EXE" "$DEST"
           node scripts/sign-update.cjs "$DEST"
