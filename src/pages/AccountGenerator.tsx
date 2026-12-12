@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -34,6 +34,7 @@ interface GeneratorStatus {
   per_run: number;
   cooldown_secs: number;
   wait_secs: number;
+  remaining: number;
   existing: number;
   limit: number | null;
   allowed: number;
@@ -138,34 +139,33 @@ function StateChip({ state }: { state: AccountState }) {
   );
 }
 
-function CopyRow({ name, value, hint }: { name: string; value: string; hint?: string }) {
+function useCopied(): [boolean, (text: string) => void] {
   const [copied, setCopied] = useState(false);
-  function copy() {
-    navigator.clipboard.writeText(value).then(() => {
+  const copy = (text: string) => {
+    navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1200);
     }).catch(() => {});
-  }
+  };
+  return [copied, copy];
+}
+
+const smallBtn: React.CSSProperties = {
+  background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 7,
+  color: "var(--t2)", fontSize: 10.5, fontWeight: 700, padding: "5px 10px", cursor: "pointer", flexShrink: 0,
+};
+
+function CopyField({ name, value }: { name: string; value: string }) {
+  const [copied, copy] = useCopied();
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "11px 14px", borderTop: "1px solid var(--border)" }}>
-      <div style={{ width: 78, fontSize: 10, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--t3)", flexShrink: 0 }}>
-        {name}
-      </div>
+    <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 10px", borderRadius: 9, border: "1px solid var(--border)", background: "var(--bg)", minWidth: 0 }}>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12.5, fontWeight: 700, color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--t3)" }}>{name}</div>
+        <div title={value} style={{ fontFamily: "ui-monospace, Consolas, monospace", fontSize: 12, fontWeight: 700, color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", userSelect: "text" }}>
           {value}
         </div>
-        {hint && <div style={{ fontSize: 10, color: "var(--t3)", marginTop: 2 }}>{hint}</div>}
       </div>
-      <button
-        onClick={copy}
-        title="Copy"
-        style={{
-          background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: 7,
-          color: copied ? "var(--green)" : "var(--t2)", fontSize: 10.5, fontWeight: 700,
-          padding: "5px 10px", cursor: "pointer", flexShrink: 0,
-        }}
-      >
+      <button onClick={() => copy(value)} title={`Copy ${name.toLowerCase()}`} style={{ ...smallBtn, color: copied ? "var(--green)" : "var(--t2)" }}>
         {copied ? "Copied" : "Copy"}
       </button>
     </div>
@@ -173,47 +173,38 @@ function CopyRow({ name, value, hint }: { name: string; value: string; hint?: st
 }
 
 function AccountDetailsCard({ username, details, sample }: { username: string; details: AccountDetails; sample?: boolean }) {
+  const [copiedAll, copyAll] = useCopied();
   const profile = `https://www.roblox.com/users/${details.userId}/profile`;
   const open = (url: string) => void openUrl(url).catch(() => window.open(url, "_blank", "noopener"));
+  const fields: [string, string][] = [
+    ["Username", username],
+    ["Password", details.password],
+    ["Display name", details.displayName || username],
+    ["User ID", String(details.userId)],
+    ["Username:Password", `${username}:${details.password}`],
+    ["Profile link", profile],
+  ];
   return (
-    <div style={{ borderTop: "1px solid var(--border)" }}>
-      <div style={{
-        display: "flex", flexDirection: "column", alignItems: "center", gap: 3, padding: "18px 14px 14px",
-        background: "linear-gradient(180deg, rgba(34,197,94,0.10), transparent)",
-      }}>
-        <div style={{
-          width: 64, height: 64, borderRadius: "50%", overflow: "hidden",
-          background: "var(--surface-2)", border: "2px solid rgba(34,197,94,0.35)",
-        }}>
-          {details.avatarUrl && <img src={details.avatarUrl} alt="" width={64} height={64} style={{ display: "block", width: "100%", height: "100%", objectFit: "cover" }} />}
+    <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <div style={{ width: 48, height: 48, borderRadius: "50%", overflow: "hidden", flexShrink: 0, background: "var(--surface-2)", border: "2px solid rgba(34,197,94,0.35)" }}>
+          {details.avatarUrl && <img src={details.avatarUrl} alt="" style={{ display: "block", width: "100%", height: "100%", objectFit: "cover" }} />}
         </div>
-        <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.12em", color: "var(--green)", marginTop: 6 }}>GENERATED</div>
-        <div style={{ fontSize: 16, fontWeight: 900, color: "var(--t1)" }}>{details.displayName || username}</div>
-        <div style={{ fontSize: 11, color: "var(--t3)" }}>@{username}</div>
-        <div style={{ fontSize: 10.5, color: "var(--t3)", marginTop: 4 }}>
-          ID <span style={{ color: "var(--t2)", fontWeight: 700 }}>{details.userId}</span>
+        <div style={{ flex: 1, minWidth: 120 }}>
+          <div style={{ fontSize: 15, fontWeight: 900, color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{details.displayName || username}</div>
+          <div style={{ fontSize: 11, color: "var(--t3)" }}>@{username}</div>
         </div>
-      </div>
-      <CopyRow name="Username" value={username} />
-      <CopyRow name="Password" value={details.password} hint="Change this if you intend to keep the account" />
-      <CopyRow name="Combo" value={`${username}:${details.password}`} />
-      <div style={{ display: "flex", gap: 8, padding: "12px 14px", borderTop: "1px solid var(--border)" }}>
-        <button
-          onClick={() => !sample && open(profile)}
-          disabled={sample}
-          style={{ flex: 1, padding: "9px 0", borderRadius: 8, border: "1px solid var(--border)", background: "var(--surface-2)", color: "var(--t1)", fontSize: 11.5, fontWeight: 700, cursor: "pointer" }}
-        >
-          Roblox profile ↗
+        <button onClick={() => copyAll(fields.map(([name, value]) => `${name}: ${value}`).join("\n"))} style={{ ...smallBtn, color: copiedAll ? "var(--green)" : "var(--t1)" }}>
+          {copiedAll ? "Copied" : "Copy all"}
         </button>
-        <button
-          onClick={() => open("https://www.roblox.com/login")}
-          style={{ flex: 1, padding: "9px 0", borderRadius: 8, border: "1px solid var(--border)", background: "var(--surface-2)", color: "var(--t1)", fontSize: 11.5, fontWeight: 700, cursor: "pointer" }}
-        >
-          Roblox login ↗
-        </button>
+        <button onClick={() => !sample && open(profile)} disabled={sample} style={smallBtn}>Roblox profile ↗</button>
+        <button onClick={() => open("https://www.roblox.com/login")} style={smallBtn}>Roblox login ↗</button>
       </div>
-      <div style={{ fontSize: 10.5, color: sample ? "var(--t3)" : "var(--green)", fontWeight: 700, padding: "0 14px 12px", textAlign: "center" }}>
-        {sample ? "Sample preview — nothing was created or saved" : "✓ Saved to your Accounts list"}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 8 }}>
+        {fields.map(([name, value]) => <CopyField key={name} name={name} value={value} />)}
+      </div>
+      <div style={{ fontSize: 10.5, color: "var(--t3)" }}>
+        {sample ? "Sample preview — nothing was created or saved" : "Saved to your Accounts list. Change the password if you intend to keep the account."}
       </div>
     </div>
   );
@@ -433,7 +424,9 @@ async function runGeneration(
   }
 }
 
-function RecentCard({ h, sample }: { h: HistoryEntry; sample?: boolean }) {
+function RecentCard({ h, sample, selected, onSelect }: {
+  h: HistoryEntry; sample?: boolean; selected: boolean; onSelect: () => void;
+}) {
   const d = h.details;
   const [copied, setCopied] = useState(false);
   const copy = () => {
@@ -442,7 +435,12 @@ function RecentCard({ h, sample }: { h: HistoryEntry; sample?: boolean }) {
     setTimeout(() => setCopied(false), 1200);
   };
   return (
-    <div style={{ border: "1px solid var(--border)", borderRadius: 12, padding: 12, background: "var(--surface-2)", minWidth: 0 }}>
+    <div
+      role="button" tabIndex={0} title="Show all details" aria-pressed={selected}
+      onClick={onSelect}
+      onKeyDown={e => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onSelect(); } }}
+      style={{ border: `1px solid ${selected ? "rgba(34,197,94,0.6)" : "var(--border)"}`, borderRadius: 12, padding: 12, background: "var(--surface-2)", minWidth: 0, cursor: "pointer" }}
+    >
       <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
         <div style={{
           width: 34, height: 34, borderRadius: 17, overflow: "hidden", flexShrink: 0, background: "var(--border)",
@@ -470,7 +468,7 @@ function RecentCard({ h, sample }: { h: HistoryEntry; sample?: boolean }) {
         <span style={{ fontSize: 11, fontFamily: "ui-monospace, Consolas, monospace", color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {d.password}
         </span>
-        <button className="btn btn-ghost" style={{ fontSize: 10, padding: "2px 6px", flexShrink: 0 }} onClick={copy}>
+        <button className="btn btn-ghost" style={{ fontSize: 10, padding: "2px 6px", flexShrink: 0 }} onClick={e => { e.stopPropagation(); copy(); }}>
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
@@ -482,7 +480,7 @@ function RecentCard({ h, sample }: { h: HistoryEntry; sample?: boolean }) {
           {new Date(h.createdAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
           {!sample && (
             <button className="btn btn-ghost" title="Open Roblox profile" style={{ fontSize: 11, padding: "1px 5px" }}
-              onClick={() => void openUrl(`https://www.roblox.com/users/${d.userId}/profile`)}>↗</button>
+              onClick={e => { e.stopPropagation(); void openUrl(`https://www.roblox.com/users/${d.userId}/profile`); }}>↗</button>
           )}
         </span>
       </div>
@@ -490,7 +488,9 @@ function RecentCard({ h, sample }: { h: HistoryEntry; sample?: boolean }) {
   );
 }
 
-function RecentlyGenerated({ history, preview }: { history: HistoryEntry[]; preview: boolean }) {
+function RecentlyGenerated({ history, preview, selectedId, onSelect }: {
+  history: HistoryEntry[]; preview: boolean; selectedId: number | null; onSelect: (h: HistoryEntry) => void;
+}) {
   const [all, setAll] = useState(false);
   const navigate = useNavigate();
   const sample: HistoryEntry = { username: SAMPLE_ROW.username, createdAt: Date.now(), details: SAMPLE_ROW.details! };
@@ -524,7 +524,10 @@ function RecentlyGenerated({ history, preview }: { history: HistoryEntry[]; prev
         </div>
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 10 }}>
-          {shown.map(h => <RecentCard key={h.details.userId} h={h} sample={history.length === 0} />)}
+          {shown.map(h => (
+            <RecentCard key={h.details.userId} h={h} sample={history.length === 0}
+              selected={h.details.userId === selectedId} onSelect={() => onSelect(h)} />
+          ))}
         </div>
       )}
     </div>
@@ -667,13 +670,20 @@ export default function AccountGenerator() {
   const [readyAt, setReadyAt]   = useState<number | null>(null);
   const [now, setNow]           = useState(() => Date.now());
   const [preview, setPreview]   = useState(false);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const selected = history.find(h => h.details.userId === selectedId);
+  function select(h: HistoryEntry) {
+    setSelectedId(id => (id === h.details.userId ? null : h.details.userId));
+    resultsRef.current?.scrollTo({ top: 0 });
+  }
 
   async function loadStatus() {
     try {
       const st = await invoke<GeneratorStatus>("get_generator_status", { count });
       setGen(st);
       setReadyAt(st.wait_secs > 0 ? Date.now() + st.wait_secs * 1000 : null);
-      setCount(c => Math.max(1, Math.min(c, st.per_run)));
+      setCount(c => Math.max(1, Math.min(c, st.remaining || st.per_run)));
     } catch {}
   }
   useEffect(() => { void loadStatus(); }, []);
@@ -687,7 +697,8 @@ export default function AccountGenerator() {
     }, 1000);
     return () => clearInterval(id);
   }, [readyAt]);
-  const perRun = gen?.per_run ?? 1;
+  // Accounts still available before the cooldown starts (failed attempts do not count).
+  const maxCount = gen?.remaining || gen?.per_run || 1;
   const [passError, setPassError] = useState<string | null>(null);
 
   // Persist password + prefix
@@ -726,8 +737,8 @@ export default function AccountGenerator() {
       if (st.allowed < count) {
         toast.error(
           `Generating ${st.allowed} instead of ${count} — ` +
-          (st.per_run < count
-            ? `the ${PLAN_LABEL[st.plan]} plan allows ${st.per_run} per generate.`
+          (st.remaining < count
+            ? `${st.remaining} of your ${PLAN_LABEL[st.plan]} plan's ${st.per_run} left before the cooldown.`
             : `only ${st.allowed} slot${st.allowed !== 1 ? "s" : ""} left in your list (${st.existing}/${st.limit ?? "∞"}).`)
         );
         runCount = st.allowed;
@@ -778,13 +789,13 @@ export default function AccountGenerator() {
                     id="gen-count"
                     type="number"
                     min={1}
-                    max={perRun}
+                    max={maxCount}
                     value={count}
                     disabled={running}
-                    onChange={e => setCount(Math.max(1, Math.min(perRun, Number(e.target.value))))}
+                    onChange={e => setCount(Math.max(1, Math.min(maxCount, Number(e.target.value))))}
                     style={inputStyle}
                   />
-                  <div style={{ fontSize: 10, color: "var(--t3)", marginTop: 3 }}>Max {perRun}</div>
+                  <div style={{ fontSize: 10, color: "var(--t3)", marginTop: 3 }}>Max {maxCount}</div>
                 </div>
                 <div>
                   <label style={label} htmlFor="gen-prefix">Prefix <span style={{ opacity: 0.5 }}>(opt)</span></label>
@@ -845,7 +856,7 @@ export default function AccountGenerator() {
                 borderRadius: 9,
                 border: "none",
                 background: running ? "rgba(239,68,68,0.15)" : "var(--accent, #6366f1)",
-                color: running ? "#f87171" : "#fff",
+                color: running ? "#f87171" : "var(--accent-text, #0a0a0a)",
                 fontWeight: 800,
                 fontSize: 13,
                 cursor: "pointer",
@@ -914,10 +925,21 @@ export default function AccountGenerator() {
           </button>
         </div>
 
-        <div className="scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "18px 22px", display: "flex", flexDirection: "column", gap: 10 }}>
+        <div ref={resultsRef} className="scroll" style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "18px 22px", display: "flex", flexDirection: "column", gap: 10 }}>
+
+          {/* Account picked from Recently Generated */}
+          {selected && (
+            <div style={{ flexShrink: 0, borderRadius: 12, border: "1px solid rgba(34,197,94,0.25)", background: "rgba(34,197,94,0.05)" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 14px", borderBottom: "1px solid var(--border)" }}>
+                <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--green)" }}>Account details</span>
+                <button onClick={() => setSelectedId(null)} aria-label="Close details" style={smallBtn}>Close</button>
+              </div>
+              <AccountDetailsCard key={selected.details.userId} username={selected.username} details={selected.details} />
+            </div>
+          )}
 
           {/* Empty state: placeholder result card */}
-          {rows.length === 0 && !preview && (
+          {rows.length === 0 && !preview && !selected && (
             <div style={{
               flex: 1, minHeight: 260, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
               gap: 8, border: "1px dashed var(--border)", borderRadius: 14, padding: 24, textAlign: "center",
@@ -955,6 +977,7 @@ export default function AccountGenerator() {
             <div
               key={row.sample ? "sample" : row.index}
               style={{
+                flexShrink: 0, // without this the card is squashed and its details are cut off
                 borderRadius: 12,
                 background: row.state === "done"
                   ? "rgba(34,197,94,0.05)"
@@ -1093,7 +1116,7 @@ export default function AccountGenerator() {
           flexShrink: 0, padding: "12px 22px 14px", maxHeight: "45%", overflowY: "auto",
           borderTop: "1px solid var(--border)", background: "var(--bg)",
         }}>
-          <RecentlyGenerated history={history} preview={preview} />
+          <RecentlyGenerated history={history} preview={preview} selectedId={selectedId} onSelect={select} />
         </div>
       </div>
     </div>

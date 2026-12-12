@@ -40,6 +40,15 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.3.3", date: "2026-12-13", title: "Updates in their own window",
+    changes: [
+      { kind: "improved", text: "Reiya only tells you a new version is out. Update now closes Reiya and a separate window downloads and installs it, then reopens Reiya." },
+      { kind: "new", text: "Account Generator: click a Recently Generated account to see all its details and copy any of them, or everything at once." },
+      { kind: "fixed", text: "Failed attempts no longer count against your generator limit. The wait starts only after you have created all the accounts your plan allows." },
+      { kind: "fixed", text: "The generated account card is no longer cut off, and the Generate button text is readable again." },
+    ],
+  },
+  {
     version: "1.3.2", date: "2026-12-12", title: "New update experience",
     changes: [
       { kind: "new", text: "Updates now work like Noir: Reiya checks shortly after launch and every few hours, and shows an \"Update now\" notice when a new version is out." },

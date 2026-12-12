@@ -1,6 +1,5 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 
 export interface UpdateInfo {
   has_update: boolean;
@@ -12,31 +11,22 @@ export interface UpdateInfo {
 
 /**
  * - idle: up to date (or not checked yet)
- * - available: a newer version exists, download not started
- * - downloading: downloading/verifying in the background
- * - ready: downloaded and verified — restart to install
- * - installing: restart requested, Reiya is closing
- * - error: the last download or install attempt failed
+ * - available: a newer version exists
+ * - starting: handing over to the update window, Reiya is closing
+ * - error: the update could not start, or the last one didn't install
  */
-export type UpdateStatus = "idle" | "available" | "downloading" | "ready" | "installing" | "error";
-
-export interface UpdateProgress {
-  percent: number;
-  downloaded: number;
-  total: number;
-}
+export type UpdateStatus = "idle" | "available" | "starting" | "error";
 
 interface UpdateContextType {
   updateInfo: UpdateInfo | null;
   currentVersion: string;
   checking: boolean;
   status: UpdateStatus;
-  /** Version that is available/downloading/ready. */
+  /** Version that is available. */
   targetVersion: string;
-  progress: UpdateProgress;
   error: string;
-  startDownload: () => void;
-  restartToUpdate: () => void;
+  /** Close Reiya and open the update window, which downloads and installs. */
+  startUpdate: () => void;
   /** Manual "Check for updates". Resolves true when a newer version exists. */
   checkNow: () => Promise<boolean>;
 }
@@ -47,10 +37,8 @@ const UpdateContext = createContext<UpdateContextType>({
   checking: true,
   status: "idle",
   targetVersion: "",
-  progress: { percent: 0, downloaded: 0, total: 0 },
   error: "",
-  startDownload: () => {},
-  restartToUpdate: () => {},
+  startUpdate: () => {},
   checkNow: async () => false,
 });
 
@@ -67,7 +55,6 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
   const [checking, setChecking] = useState(true);
   const [status, setStatus] = useState<UpdateStatus>("idle");
   const [targetVersion, setTargetVersion] = useState("");
-  const [progress, setProgress] = useState<UpdateProgress>({ percent: 0, downloaded: 0, total: 0 });
   const [error, setError] = useState("");
   // Latest values for async callbacks
   const statusRef = useRef(status);
@@ -78,40 +65,28 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
   // Set when the previous install failed: don't retry silently, let the user press Try again.
   const lastInstallFailed = useRef(false);
 
-  const startDownload = useCallback(() => {
+  const startUpdate = useCallback(() => {
     const info = infoRef.current;
-    if (!info || statusRef.current === "downloading" || statusRef.current === "installing") return;
+    if (!info || statusRef.current === "starting") return;
     lastInstallFailed.current = false;
-    setStatus("downloading");
+    statusRef.current = "starting";
+    setStatus("starting");
     setError("");
-    setProgress({ percent: 0, downloaded: 0, total: 0 });
-    invoke("download_update", { url: info.download_url, version: info.version })
-      .then(() => {
-        setStatus("ready");
-        // Like Noir: once downloaded and verified, hand over to Setup straight away.
-        statusRef.current = "installing";
-        setStatus("installing");
-        invoke("install_pending_update").catch(e => { setError(String(e)); setStatus("error"); });
-      })
+    // On success Reiya exits.
+    invoke("start_update", { url: info.download_url, version: info.version })
       .catch(e => { setError(String(e)); setStatus("error"); });
-  }, []);
-
-  const restartToUpdate = useCallback(() => {
-    setStatus("installing");
-    // On success Reiya exits and the installer reopens it on the new version.
-    invoke("install_pending_update").catch(e => { setError(String(e)); setStatus("error"); });
   }, []);
 
   const check = useCallback(async (): Promise<boolean> => {
     const s = statusRef.current;
-    if (s === "downloading" || s === "installing") return false;
+    if (s === "starting") return false;
     try {
       const info = await invoke<UpdateInfo>("check_for_update");
       if (!info.has_update) return false;
       infoRef.current = info;
       setUpdateInfo(info);
-      // Already have this version downloaded and ready, or waiting on Try again? Keep it.
-      if ((s === "ready" || s === "error") && targetRef.current === info.version) return true;
+      // Already showing why this version failed? Keep it.
+      if (s === "error" && targetRef.current === info.version) return true;
       setTargetVersion(info.version);
       if (lastInstallFailed.current) {
         setStatus("error");
@@ -122,17 +97,7 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
     } catch { return false; /* offline or server error: try again next time */ }
   }, []);
 
-  // Live download progress from the backend
-  useEffect(() => {
-    const unlisten = listen<{ percent: number; downloaded: number; total: number; phase: string }>("update-progress", e => {
-      const { percent, downloaded, total, phase } = e.payload;
-      setProgress({ percent, downloaded, total });
-      if (phase === "ready") setStatus("ready");
-    });
-    return () => { unlisten.then(f => f()); };
-  }, []);
-
-  // First check, then hourly
+  // First check, then every few hours
   useEffect(() => {
     invoke<string>("get_app_version").then(setCurrentVersion).catch(() => setCurrentVersion("1.0.0"));
 
@@ -154,8 +119,8 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
 
   return (
     <UpdateContext.Provider value={{
-      updateInfo, currentVersion, checking, status, targetVersion, progress, error,
-      startDownload, restartToUpdate, checkNow: check,
+      updateInfo, currentVersion, checking, status, targetVersion, error,
+      startUpdate, checkNow: check,
     }}>
       {children}
     </UpdateContext.Provider>

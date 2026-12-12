@@ -129,11 +129,91 @@ pub(crate) fn verify_update_signature(digest: &[u8], signature_b64: &str) -> Res
     key.verify(&message, &sig).map_err(|_| "Update signature check failed. The installer was not run.".to_string())
 }
 
-// ── Background updates ─────────────────────────────────────────────────────────
-// 1. `download_update` downloads and verifies the installer while Reiya keeps running,
-//    reporting progress through the "update-progress" event, and records it as pending.
-// 2. `install_pending_update` re-verifies that file and runs it ("Restart Reiya").
-// A downloaded update survives a restart, so the user can install it later.
+// ── Updating ───────────────────────────────────────────────────────────────────
+// 1. `start_update` starts a copy of this program as the update window and closes Reiya, so the
+//    app itself never shows download progress.
+// 2. That window calls `download_update` (progress: "update-progress" events), then
+//    `install_pending_update`, which runs Reiya Setup. Setup reopens Reiya.
+
+/// What the update window was started to do.
+#[derive(serde::Serialize, Clone)]
+pub struct UpdateJob {
+    version: String,
+    url: String,
+    /// The installed Reiya, reopened if the update is closed or fails.
+    #[serde(skip)]
+    pub(crate) app_exe: std::path::PathBuf,
+}
+
+static UPDATE_JOB: std::sync::OnceLock<UpdateJob> = std::sync::OnceLock::new();
+const UPDATE_FLAG: &str = "--update";
+
+/// Kept outside `updates_root`, which is emptied before each download.
+pub(crate) fn updater_dir() -> std::path::PathBuf { data_dir().join("updater") }
+
+/// Reads `--update <version> <url> <app exe>`. Some(job) means this process is the update window.
+pub(crate) fn update_job_from_args(mut args: impl Iterator<Item = String>) -> Option<UpdateJob> {
+    if args.next().as_deref() != Some(UPDATE_FLAG) {
+        return None;
+    }
+    let (version, url, app_exe) = (args.next()?, args.next()?, args.next()?);
+    Some(UpdateJob { version, url, app_exe: app_exe.into() })
+}
+
+/// Runs the window of the update process instead of the normal app.
+pub(crate) fn run_update_window(job: UpdateJob) {
+    let app_exe = job.app_exe.clone();
+    let _ = UPDATE_JOB.set(job);
+
+    let mut context = tauri::generate_context!();
+    if let Some(window) = context.config_mut().app.windows.first_mut() {
+        window.url = tauri::WebviewUrl::App("updater".into());
+        window.title = "Reiya Setup".into();
+        (window.width, window.height) = (620.0, 640.0);
+        (window.min_width, window.min_height) = (None, None);
+        window.resizable = false;
+        window.maximizable = false;
+    }
+
+    let result = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![get_update_job, download_update, install_pending_update])
+        .on_window_event(move |_, event| {
+            // Closed before the installer started: put the user back in Reiya.
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                let _ = std::process::Command::new(&app_exe).spawn();
+            }
+        })
+        .run(context);
+    if let Err(error) = result {
+        eprintln!("The update window could not start: {error}");
+    }
+}
+
+#[tauri::command]
+pub fn get_update_job() -> Result<UpdateJob, String> {
+    UPDATE_JOB.get().cloned().ok_or_else(|| "There is no update to install.".to_string())
+}
+
+/// Hand over to the update window and close Reiya.
+#[tauri::command]
+pub fn start_update(url: String, version: String) -> Result<(), String> {
+    if !is_release_version(&version) || !version_is_newer(&version, APP_VERSION) {
+        return Err("This update is not newer than the installed version.".to_string());
+    }
+    let url = validate_update_url(&url, ".exe")?;
+    let app_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = updater_dir();
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // A different file name, so the installer does not close the update window with Reiya.
+    let updater_exe = dir.join("reiya-updater.exe");
+    fs::copy(&app_exe, &updater_exe).map_err(|e| format!("Could not prepare the update: {e}"))?;
+    std::process::Command::new(&updater_exe)
+        .args([UPDATE_FLAG, &version, url.as_str()])
+        .arg(&app_exe)
+        .spawn()
+        .map_err(|e| format!("Could not start the update window: {e}"))?;
+    std::process::exit(0);
+}
 
 /// Only one download at a time.
 static UPDATE_DOWNLOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -183,7 +263,7 @@ pub fn get_pending_update() -> Option<String> {
     }
 }
 
-/// Download and verify an update in the background. Progress: "update-progress" events with
+/// Download and verify an update. Progress: "update-progress" events with
 /// phase "downloading" (percent 0–100), then phase "ready".
 #[tauri::command]
 pub async fn download_update(app: tauri::AppHandle, url: String, version: String) -> Result<(), String> {
@@ -294,7 +374,11 @@ pub fn install_pending_update() -> Result<(), String> {
         .ok_or_else(|| "The downloaded update is missing or damaged. Please download it again.".to_string())?;
     let installer = std::path::PathBuf::from(&pending.installer);
     let work_dir = installer.parent().ok_or_else(|| "Invalid update location.".to_string())?.to_path_buf();
-    let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // In the update window the running program is a temporary copy; reopen the installed one.
+    let current_exe = match UPDATE_JOB.get() {
+        Some(job) => job.app_exe.clone(),
+        None => std::env::current_exe().map_err(|e| e.to_string())?,
+    };
     let failed_marker = data_dir().join("update_failed.txt");
 
     // The NSIS installer starts the installed executable with /R, even when the
@@ -341,6 +425,15 @@ pub fn take_update_failure_marker() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn update_window_starts_only_with_the_full_update_arguments() {
+        let parse = |args: &[&str]| super::update_job_from_args(args.iter().map(|a| a.to_string()));
+        assert!(parse(&[]).is_none());
+        assert!(parse(&["--update", "9.9.9"]).is_none());
+        let job = parse(&["--update", "9.9.9", "https://example.test/a.exe", "reiya.exe"]).unwrap();
+        assert_eq!((job.version.as_str(), job.app_exe.to_str()), ("9.9.9", Some("reiya.exe")));
+    }
+
     use super::*;
 
     #[test]

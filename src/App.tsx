@@ -199,8 +199,11 @@ import { ConfirmProvider } from "./components/ConfirmDialog";
 import { LanguageProvider } from "./context/LanguageContext";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { ToastProvider } from "./components/Toast";
+import Updater from "./pages/Updater";
 
 export default function App() {
+  if (window.location.pathname === "/updater") return <Updater />;
+
   if (window.location.pathname === "/launch-progress") {
     return (
       <LanguageProvider>

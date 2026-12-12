@@ -124,7 +124,6 @@ export default function Sidebar() {
         </nav>
         <div style={{ flex: 1, minHeight: 10 }} />
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
-          <RailUpdateIndicator onClick={toggle} />
           <Tooltip content={t("kofi_sidebar")} position="right">
             <a href={KOFI_URL} target="_blank" rel="noopener noreferrer" aria-label={t("kofi_sidebar")} className="sb-rail-item" style={{ color: "#FF5E5B" }}>
               <KofiIcon size={16} />
@@ -189,8 +188,6 @@ export default function Sidebar() {
 
       {/* Spacer */}
       <div style={{ flex: 1, minHeight: 12 }} />
-
-      {/* Update progress (only while an update is available/downloading/ready) */}
 
       {/* Support */}
       <KofiButton />
@@ -264,35 +261,6 @@ export default function Sidebar() {
         </div>
       )}
     </aside>
-  );
-}
-
-/** Collapsed rail: a ring showing update progress (or a dot when ready). Click expands the sidebar. */
-function RailUpdateIndicator({ onClick }: { onClick: () => void }) {
-  const { t } = useLanguage();
-  const { status, progress, targetVersion } = useUpdate();
-  if (status === "idle") return null;
-  const ready = status === "ready" || status === "installing";
-  const failed = status === "error";
-  const color = ready ? "#22C55E" : failed ? "#F87171" : "#60A5FA";
-  const pct = ready ? 100 : Math.max(0, Math.min(100, progress.percent));
-  const r = 13, c = 2 * Math.PI * r;
-  const tip = ready ? t("updc_ready").replace("{v}", targetVersion)
-    : failed ? t("updc_failed")
-    : `${t("updc_available").replace("{v}", targetVersion)} · ${Math.round(pct)}%`;
-  return (
-    <Tooltip content={tip} position="right">
-      <button onClick={onClick} aria-label={tip} className="sb-rail-item" style={{ position: "relative" }}>
-        <svg width="32" height="32" viewBox="0 0 32 32" style={{ position: "absolute", inset: 0, margin: "auto" }}>
-          <circle cx="16" cy="16" r={r} fill="none" stroke="var(--border)" strokeWidth="3" />
-          <circle cx="16" cy="16" r={r} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round"
-            strokeDasharray={c} strokeDashoffset={c * (1 - pct / 100)} transform="rotate(-90 16 16)" style={{ transition: "stroke-dashoffset .3s" }} />
-        </svg>
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-          {ready ? <polyline points="20 6 9 17 4 12" /> : failed ? <><line x1="12" y1="7" x2="12" y2="13" /><line x1="12" y1="17" x2="12" y2="17" /></> : <><line x1="12" y1="5" x2="12" y2="19" /><polyline points="19 12 12 19 5 12" /></>}
-        </svg>
-      </button>
-    </Tooltip>
   );
 }
 

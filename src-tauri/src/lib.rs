@@ -591,16 +591,37 @@ fn generator_state_path() -> PathBuf {
     data_dir().join("generator_state.json")
 }
 
-fn read_last_generation() -> Option<chrono::DateTime<Utc>> {
+/// When the last account was generated and how many of the plan's quota are used. State saved
+/// by older versions has no count.
+fn read_generation_state() -> Option<(chrono::DateTime<Utc>, Option<u32>)> {
     let text = fs::read_to_string(generator_state_path()).ok()?;
     let v: serde_json::Value = serde_json::from_str(clean_bom(&text)).ok()?;
-    chrono::DateTime::parse_from_rfc3339(v["last_run_at"].as_str()?)
-        .ok()
-        .map(|d| d.with_timezone(&Utc))
+    let last = chrono::DateTime::parse_from_rfc3339(v["last_run_at"].as_str()?).ok()?;
+    Some((last.with_timezone(&Utc), v["used"].as_u64().map(|n| n as u32)))
 }
 
-fn record_generation_now() {
-    let v = serde_json::json!({ "last_run_at": Utc::now().to_rfc3339() });
+/// Accounts already used from the quota, and seconds to wait (0 while some are left).
+/// The count resets once a full cooldown has passed since the last generated account.
+fn generator_usage(
+    state: Option<(chrono::DateTime<Utc>, Option<u32>)>,
+    per_run: u32,
+    cooldown_secs: i64,
+    now: chrono::DateTime<Utc>,
+) -> (u32, i64) {
+    let Some((last, used)) = state else { return (0, 0) };
+    let left = (cooldown_secs - (now - last).num_seconds()).clamp(0, cooldown_secs);
+    if left == 0 {
+        return (0, 0);
+    }
+    let used = used.unwrap_or(per_run);
+    (used, if used >= per_run { left } else { 0 })
+}
+
+/// Counts one successfully generated account; failed attempts never use up the quota.
+fn record_generated_account(per_run: u32, cooldown_secs: i64) {
+    let now = Utc::now();
+    let (used, _) = generator_usage(read_generation_state(), per_run, cooldown_secs, now);
+    let v = serde_json::json!({ "last_run_at": now.to_rfc3339(), "used": used.saturating_add(1) });
     let _ = atomic_write(&generator_state_path(), v.to_string());
 }
 
@@ -617,6 +638,7 @@ struct GeneratorStatus {
     per_run: u32,
     cooldown_secs: i64,
     wait_secs: i64,
+    remaining: u32,
     existing: usize,
     limit: Option<usize>,
     allowed: u32,
@@ -630,15 +652,14 @@ async fn generator_status(wanted: u32) -> GeneratorStatus {
             load_stored_unlocked().len()
         };
         return GeneratorStatus {
-            plan: "business", per_run: 10, cooldown_secs: 0, wait_secs: 0,
+            plan: "business", per_run: 10, cooldown_secs: 0, wait_secs: 0, remaining: 10,
             existing, limit: None, allowed: wanted.min(10),
         };
     }
     let plan = current_plan().await;
     let (per_run, cooldown_secs) = generator_quota(plan);
-    let wait_secs = read_last_generation()
-        .map(|t| (cooldown_secs - (Utc::now() - t).num_seconds()).clamp(0, cooldown_secs))
-        .unwrap_or(0);
+    let (used, wait_secs) = generator_usage(read_generation_state(), per_run, cooldown_secs, Utc::now());
+    let remaining = per_run.saturating_sub(used);
     let existing = {
         let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
         load_stored_unlocked().len()
@@ -648,8 +669,8 @@ async fn generator_status(wanted: u32) -> GeneratorStatus {
         l => Some(l),
     };
     let room = limit.map(|l| l.saturating_sub(existing)).unwrap_or(usize::MAX);
-    let allowed = (wanted.min(per_run) as usize).min(room) as u32;
-    GeneratorStatus { plan, per_run, cooldown_secs, wait_secs, existing, limit, allowed }
+    let allowed = (wanted.min(remaining) as usize).min(room) as u32;
+    GeneratorStatus { plan, per_run, cooldown_secs, wait_secs, remaining, existing, limit, allowed }
 }
 
 #[tauri::command]
@@ -660,6 +681,7 @@ async fn get_generator_status(count: u32) -> serde_json::Value {
         "per_run": st.per_run,
         "cooldown_secs": st.cooldown_secs,
         "wait_secs": st.wait_secs,
+        "remaining": st.remaining,
         "existing": st.existing,
         "limit": st.limit,
         "allowed": st.allowed,
@@ -7804,7 +7826,6 @@ async fn generate_accounts(
         ));
     }
     let count = st.allowed;
-    let mut cooldown_started = false;
     use tokio::io::{AsyncBufReadExt, BufReader};
     use tokio::process::Command;
 
@@ -7900,10 +7921,7 @@ async fn generate_accounts(
                                 "avatar_url": acc.avatar_url,
                             }));
                             let _ = app.emit("accounts-updated", ());
-                            if !cooldown_started {
-                                record_generation_now();
-                                cooldown_started = true;
-                            }
+                            record_generated_account(st.per_run, st.cooldown_secs);
                             imported.push(BulkAddResult {
                                 preview: String::new(),
                                 success: true,
@@ -7947,6 +7965,13 @@ async fn generate_accounts(
 
 pub fn run() {
     install_panic_logger();
+
+    // Started as the update window: show only that, without loading any of Reiya.
+    if let Some(job) = updater::update_job_from_args(std::env::args().skip(1)) {
+        updater::run_update_window(job);
+        return;
+    }
+    let _ = fs::remove_dir_all(updater::updater_dir()); // left over from the last update
 
     // Prevent multiple instances — shows a dialog and exits if one is already open.
     #[cfg(windows)]
@@ -8388,6 +8413,7 @@ pub fn run() {
             backup::commit_account_import,
             backup::discard_account_import,
             updater::check_for_update,
+            updater::start_update,
             updater::download_update,
             updater::get_pending_update,
             updater::install_pending_update,
@@ -8433,6 +8459,18 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_successful_accounts_use_the_generator_quota() {
+        let now = chrono::Utc::now();
+        let usage = |used, secs_ago| {
+            super::generator_usage(Some((now - chrono::Duration::seconds(secs_ago), used)), 5, 100, now)
+        };
+        assert_eq!(usage(Some(1), 10), (1, 0)); // 1 of 5 succeeded: 4 still available
+        assert_eq!(usage(Some(5), 10), (5, 90)); // quota used up
+        assert_eq!(usage(Some(5), 100), (0, 0)); // cooldown over
+        assert_eq!(usage(None, 10), (5, 90)); // state from an older version
+    }
+
 
     #[test]
     fn account_capacity_counts_only_new_user_ids() {
