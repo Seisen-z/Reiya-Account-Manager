@@ -554,7 +554,17 @@ function FastFlagsTab({ flagsCount, onFlagsChanged, onDirtyChange }: { flagsCoun
 
   const isPresetApplied = (p: FastFlagPreset) =>
     Object.entries(p.flags).every(([k, v]) => k in flags && String(flags[k]) === String(v));
-  const applyPreset = (p: FastFlagPreset) => setFlags(prev => ({ ...prev, ...p.flags }));
+  // Applying a preset first takes out any applied one it replaces: another tier that sets
+  // the same flags differently, or another renderer.
+  const applyPreset = (p: FastFlagPreset) => setFlags(prev => {
+    const n = { ...prev };
+    presets.filter(o => o.id !== p.id
+      && Object.entries(o.flags).every(([k, v]) => String(prev[k]) === String(v))
+      && ((p.category === "Renderer" && o.category === "Renderer")
+        || Object.entries(o.flags).some(([k, v]) => k in p.flags && String(p.flags[k]) !== String(v))))
+      .forEach(o => Object.keys(o.flags).forEach(k => delete n[k]));
+    return { ...n, ...p.flags };
+  });
   const removePreset = (p: FastFlagPreset) => setFlags(prev => {
     const n = { ...prev };
     Object.keys(p.flags).forEach(k => delete n[k]);
@@ -602,7 +612,7 @@ function FastFlagsTab({ flagsCount, onFlagsChanged, onDirtyChange }: { flagsCoun
       <div className="settings-head">
         <div>
           <h1>FastFlags</h1>
-          <p>Inject client-side flags into the Roblox runtime before launch · {flagsCount} active</p>
+          <p>Roblox only accepts its approved flags and ignores the rest. Set your frame rate on the Performance page · {flagsCount} active</p>
         </div>
         <div className="row-actions">
           <button onClick={importFlags} title="Add flags from a ClientAppSettings.json file" className="btn btn-ghost">Import</button>
