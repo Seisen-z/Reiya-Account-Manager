@@ -71,7 +71,7 @@ export const AccountsToolbar: FC<{
       </div>
 
       {/* Filter chips */}
-      <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
+      <div className="segmented" style={{ flexShrink: 0 }}>
         {chips.map(c => {
           const active = filter === c.id;
           if (c.id === "needs_login" && !c.count && !active) return null; // hide when nothing needs attention
@@ -79,13 +79,8 @@ export const AccountsToolbar: FC<{
             <button
               key={c.id}
               onClick={() => setFilter(c.id)}
-              style={{
-                display: "flex", alignItems: "center", gap: 6, height: 32, padding: "0 12px", borderRadius: 99, cursor: "pointer",
-                fontSize: 11.5, fontWeight: 800, whiteSpace: "nowrap", fontFamily: "inherit",
-                border: `1px solid ${active ? "var(--g20)" : "var(--g06)"}`,
-                background: active ? "var(--g10)" : "transparent",
-                color: active ? "var(--t1)" : "var(--t3)",
-              }}
+              className={active ? "active" : undefined}
+              style={{ display: "flex", alignItems: "center", gap: 6, height: 28 }}
             >
               {c.icon}
               {c.dot && <span style={{ width: 7, height: 7, borderRadius: "50%", background: c.dot }} />}
@@ -102,7 +97,7 @@ export const AccountsToolbar: FC<{
           value={activeGroup ?? ""}
           onChange={e => setActiveGroup(e.target.value || null)}
           aria-label={t("acc_group")}
-          style={{ ...controlStyle, color: activeGroup ? "#A78BFA" : "var(--t2)", borderColor: activeGroup ? "rgba(167,139,250,0.4)" : "var(--g06)" }}
+          style={{ ...controlStyle, color: activeGroup ? "var(--accent)" : "var(--t2)", borderColor: activeGroup ? "color-mix(in srgb, var(--accent) 40%, transparent)" : "var(--g06)" }}
         >
           <option value="">{t("acc_group_all")} ({totalCount})</option>
           {groups.map(g => <option key={g} value={g}>{g} ({groupCounts[g] ?? 0})</option>)}

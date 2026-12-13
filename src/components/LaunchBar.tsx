@@ -209,7 +209,7 @@ export const LaunchBar: FC<{
               >
                 <SlidersIcon size={13} /> <span className="lb-hide-narrow">{t("home_bar_options")}</span>
                 {optionsSetCount > 0 && (
-                  <span style={{ fontSize: 9, fontWeight: 900, minWidth: 16, height: 16, borderRadius: 99, background: "#A78BFA", color: "#07080a", display: "flex", alignItems: "center", justifyContent: "center", padding: "0 4px" }}>
+                  <span style={{ fontSize: 9, fontWeight: 900, minWidth: 16, height: 16, borderRadius: 99, background: "var(--accent)", color: "var(--accent-text)", display: "flex", alignItems: "center", justifyContent: "center", padding: "0 4px" }}>
                     {optionsSetCount}
                   </span>
                 )}
@@ -319,11 +319,11 @@ export const LaunchBar: FC<{
               title={`Launch ${multiSelected.size} ticked accounts into the same game`}
               style={{
                 padding: "10px 14px", borderRadius: 10, fontSize: 11.5, fontWeight: 800, display: "flex", alignItems: "center", gap: 6,
-                background: "rgba(167,139,250,0.15)", color: "#A78BFA", border: "1px solid rgba(167,139,250,0.3)",
+                background: "color-mix(in srgb, var(--accent) 15%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 30%, transparent)",
                 cursor: bulkLaunching ? "not-allowed" : "pointer", opacity: bulkLaunching ? 0.5 : 1,
               }}
             >
-              <PlayIcon size={11} color="#A78BFA" /> <span className="lb-hide-narrow">Launch</span> {multiSelected.size} <span className="lb-hide-narrow">selected</span>
+              <PlayIcon size={11} color="var(--accent)" /> <span className="lb-hide-narrow">Launch</span> {multiSelected.size} <span className="lb-hide-narrow">selected</span>
             </button>
           )}
 
@@ -335,7 +335,7 @@ export const LaunchBar: FC<{
             style={{
               padding: "12px 30px", borderRadius: 11, fontSize: 13.5, fontWeight: 900, letterSpacing: "0.04em",
               background: canLaunch ? "linear-gradient(135deg, #FFFFFF 0%, #E2E8F0 100%)" : "var(--g04)",
-              color: canLaunch ? "#07080a" : "var(--t3)",
+              color: canLaunch ? "#000000" : "var(--t3)",
               border: canLaunch ? "none" : "1px solid var(--g06)",
               cursor: canLaunch ? "pointer" : "not-allowed",
               boxShadow: canLaunch ? "0 4px 18px rgba(255, 255, 255, 0.22), 0 2px 6px rgba(0, 0, 0, 0.4)" : "none",
@@ -345,11 +345,11 @@ export const LaunchBar: FC<{
             {launching
               ? <><LoaderIcon size={14} style={{ animation: "spin 1s linear infinite" }} /> {t("launching_suffix")}</>
               : <>
-                  <PlayIcon size={14} color={canLaunch ? "#07080a" : "var(--t3)"} /> {t("launch")}
+                  <PlayIcon size={14} color={canLaunch ? "#000000" : "var(--t3)"} /> {t("launch")}
                   {canLaunch && (
                     <kbd className="lb-hide-narrow" style={{
                       marginLeft: 2, padding: "1px 5px", borderRadius: 4, fontSize: 10, fontWeight: 800, fontFamily: "inherit",
-                      background: "rgba(0,0,0,0.08)", border: "1px solid rgba(0,0,0,0.15)", color: "#07080a",
+                      background: "rgba(0,0,0,0.08)", border: "1px solid rgba(0,0,0,0.15)", color: "#000000",
                     }}>↵</kbd>
                   )}
                 </>}

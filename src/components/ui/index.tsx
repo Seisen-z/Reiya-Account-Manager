@@ -193,8 +193,8 @@ export default function SessionBento({ weekStats, graphData, topGames, status }:
           }}
         >
           <SectionHeader
-            dotColor="#818cf8"
-            dotShadow="0 0 8px rgba(129,140,248,0.5)"
+            dotColor="var(--accent)"
+            dotShadow="0 0 8px color-mix(in srgb, var(--accent) 50%, transparent)"
             title={t("top_games")}
             style={{ marginBottom: 14 }}
             trailing={
@@ -247,7 +247,7 @@ export default function SessionBento({ weekStats, graphData, topGames, status }:
                           height: "100%",
                           width: `${pct}%`,
                           borderRadius: 99,
-                          background: i === 0 ? "linear-gradient(90deg, #818cf8, #a78bfa)" : "var(--g18)",
+                          background: i === 0 ? "linear-gradient(90deg, var(--accent), var(--accent))" : "var(--g18)",
                           transition: "width 0.6s ease",
                         }}
                       />

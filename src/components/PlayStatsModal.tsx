@@ -1,6 +1,6 @@
-import { FC } from "react";
+import { FC, useState } from "react";
 import { useLanguage } from "../context/LanguageContext";
-import { HomeModal, SegmentedProgress, MetricTag } from "../pages/Home";
+import { HomeModal } from "../pages/Home";
 
 export interface PlayStatsRankRow {
   rank: number;
@@ -18,111 +18,58 @@ export interface PlayStatsData {
   byGame: PlayStatsRankRow[];
 }
 
+/** The backend keeps this many sessions, so older play isn't counted. */
+const HISTORY_LIMIT = 500;
+
+const ellipsis: React.CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+
 export const PlayStatsModal: FC<{
   open: boolean;
   data: PlayStatsData;
   onClose: () => void;
 }> = ({ open, data, onClose }) => {
   const { t } = useLanguage();
+  const [by, setBy] = useState<"account" | "game">("account");
   if (!open) return null;
+  const rows = by === "account" ? data.byAccount : data.byGame;
+
   return (
     <HomeModal title={t("play_stats")} onClose={onClose} wide>
-      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-        {/* Stat Summary Cards */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
-          <div style={{ background: "var(--g02)", border: "1px solid var(--g05)", borderRadius: 12, padding: "12px 16px" }}>
-            <div style={{ fontSize: 9.5, color: "var(--t3)", fontWeight: 800, letterSpacing: "0.06em" }}>{t("total_playtime")}</div>
-            <div style={{ fontSize: 20, fontWeight: 900, color: "var(--t1)", marginTop: 4 }}>{data.totalPlayTime}</div>
-          </div>
-          <div style={{ background: "var(--g02)", border: "1px solid var(--g05)", borderRadius: 12, padding: "12px 16px" }}>
-            <div style={{ fontSize: 9.5, color: "var(--t3)", fontWeight: 800, letterSpacing: "0.06em" }}>{t("total_sessions")}</div>
-            <div style={{ fontSize: 20, fontWeight: 900, color: "var(--t1)", marginTop: 4 }}>{data.totalSessions}</div>
-          </div>
-          <div style={{ background: "var(--g02)", border: "1px solid var(--g05)", borderRadius: 12, padding: "12px 16px" }}>
-            <div style={{ fontSize: 9.5, color: "var(--t3)", fontWeight: 800, letterSpacing: "0.06em" }}>{t("top_account")}</div>
-            <div style={{ fontSize: 20, fontWeight: 900, color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", marginTop: 4 }} title={data.topAccount}>
-              {data.topAccount}
-            </div>
-          </div>
-        </div>
-
-        {/* Rankings Lists Container */}
-        <div className="scroll" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, maxHeight: "50vh", overflowY: "auto", paddingRight: 4 }}>
-
-          {/* By Account */}
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 850, color: "var(--t2)", letterSpacing: "0.05em", paddingBottom: 8, borderBottom: "1px solid var(--glass-line)", marginBottom: 12 }}>{t("by_account")}</div>
-            {data.byAccount.length === 0 ? (
-              <div style={{ fontSize: 12, color: "var(--t3)", textAlign: "center", padding: 20 }}>{t("no_records_found")}</div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {data.byAccount.map((x) => (
-                  <div key={x.name} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <span style={{
-                          display: "inline-flex", alignItems: "center", justifyContent: "center",
-                          width: 18, height: 18, borderRadius: "50%",
-                          fontSize: 9.5, fontWeight: 900,
-                          background: x.rank === 1 ? "#FFFFFF" : x.rank === 2 ? "rgba(255,255,255,0.6)" : x.rank === 3 ? "var(--g30)" : "var(--g06)",
-                          color: x.rank <= 3 ? "#000" : "var(--t2)"
-                        }}>
-                          {x.rank}
-                        </span>
-                        <span style={{ fontWeight: 750, color: "var(--t1)" }}>{x.name}</span>
-                      </div>
-                      <span style={{ fontWeight: 800, color: "var(--t1)" }}>{x.timeText}</span>
-                    </div>
-                    {/* Segmented progress + session count tag */}
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                      <SegmentedProgress pct={x.pct} color={x.rank === 1 ? "#FFFFFF" : "var(--t2)"} />
-                      <MetricTag label="S" value={x.sessionsLabel} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* By Game */}
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 850, color: "var(--t2)", letterSpacing: "0.05em", paddingBottom: 8, borderBottom: "1px solid var(--glass-line)", marginBottom: 12 }}>{t("by_game")}</div>
-            {data.byGame.length === 0 ? (
-              <div style={{ fontSize: 12, color: "var(--t3)", textAlign: "center", padding: 20 }}>{t("no_records_found")}</div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {data.byGame.map((x) => (
-                  <div key={x.name} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11.5 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <span style={{
-                          display: "inline-flex", alignItems: "center", justifyContent: "center",
-                          width: 18, height: 18, borderRadius: "50%",
-                          fontSize: 9.5, fontWeight: 900,
-                          background: x.rank === 1 ? "#FFFFFF" : x.rank === 2 ? "rgba(255,255,255,0.6)" : x.rank === 3 ? "var(--g30)" : "var(--g06)",
-                          color: x.rank <= 3 ? "#000" : "var(--t2)"
-                        }}>
-                          {x.rank}
-                        </span>
-                        <span style={{ fontWeight: 750, color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 120 }} title={x.name}>
-                          {x.name}
-                        </span>
-                      </div>
-                      <span style={{ fontWeight: 800, color: "var(--t1)" }}>{x.timeText}</span>
-                    </div>
-                    {/* Segmented progress + session count tag */}
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                      <SegmentedProgress pct={x.pct} color={x.rank === 1 ? "#FFFFFF" : "var(--t2)"} />
-                      <MetricTag label="S" value={x.sessionsLabel} />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
+      <div>
+        <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: "-0.8px", lineHeight: 1.1 }}>{data.totalPlayTime}</div>
+        <div className="row-desc">
+          {data.totalSessions >= HISTORY_LIMIT ? `Played in your last ${HISTORY_LIMIT} sessions` : `Played in ${data.totalSessions} ${data.totalSessions === 1 ? t("session") : t("sessions_plural")}`}
+          {data.totalSessions > 0 && ` · most on ${data.topAccount}`}
         </div>
       </div>
+
+      <div className="segmented" style={{ alignSelf: "flex-start", flexShrink: 0 }}>
+        <button className={by === "account" ? "active" : undefined} onClick={() => setBy("account")}>{t("accounts")}</button>
+        <button className={by === "game" ? "active" : undefined} onClick={() => setBy("game")}>{t("home_tab_games")}</button>
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="row-desc" style={{ textAlign: "center", padding: 24 }}>{t("no_records_found")}</div>
+      ) : (
+        // A fixed height keeps the window from jumping when you switch lists.
+        <div key={by} className="scroll" style={{ height: "min(420px, 50vh)", overflowY: "auto", paddingRight: 8, flex: "none" }}>
+          {rows.map(row => (
+            <div key={row.name} style={{ display: "grid", gridTemplateColumns: "26px minmax(0, 1fr) auto", columnGap: 10, alignItems: "center", padding: "10px 0", borderBottom: "1px solid var(--border)" }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: "var(--t3)", fontVariantNumeric: "tabular-nums" }}>{row.rank}</span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ ...ellipsis, fontSize: 13, fontWeight: 700 }} title={row.name}>{row.name}</div>
+                <div style={{ height: 4, borderRadius: 99, background: "var(--surface-2)", marginTop: 7 }}>
+                  <div style={{ width: `${Math.max(1, row.pct)}%`, height: "100%", borderRadius: 99, background: "var(--accent)" }} />
+                </div>
+              </div>
+              <div style={{ textAlign: "right", minWidth: 84 }}>
+                <div style={{ fontSize: 13, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>{row.timeText}</div>
+                <div style={{ fontSize: 11, color: "var(--t2)", marginTop: 2 }}>{row.sessionsLabel}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </HomeModal>
   );
 };

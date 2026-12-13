@@ -57,11 +57,11 @@ export default function AppLock({ onUnlocked }: Props) {
       {/* Icon */}
       <div style={{
         width: 64, height: 64, borderRadius: 18,
-        background: "rgba(167,139,250,0.1)",
-        border: "1px solid rgba(167,139,250,0.25)",
+        background: "color-mix(in srgb, var(--accent) 10%, transparent)",
+        border: "1px solid color-mix(in srgb, var(--accent) 25%, transparent)",
         display: "flex", alignItems: "center", justifyContent: "center",
       }}>
-        <LockIcon size={28} color="rgba(167,139,250,0.9)" />
+        <LockIcon size={28} color="color-mix(in srgb, var(--accent) 90%, transparent)" />
       </div>
 
       <div style={{ textAlign: "center" }}>
@@ -81,10 +81,10 @@ export default function AppLock({ onUnlocked }: Props) {
         {[0, 1, 2, 3].map(i => (
           <div key={i} style={{
             width: 16, height: 16, borderRadius: "50%",
-            background: i < pin.length ? "rgba(167,139,250,0.9)" : "var(--g12)",
-            border: `2px solid ${i < pin.length ? "rgba(167,139,250,0.5)" : "var(--g10)"}`,
+            background: i < pin.length ? "color-mix(in srgb, var(--accent) 90%, transparent)" : "var(--g12)",
+            border: `2px solid ${i < pin.length ? "color-mix(in srgb, var(--accent) 50%, transparent)" : "var(--g10)"}`,
             transition: "background 0.12s, border-color 0.12s",
-            boxShadow: i < pin.length ? "0 0 8px rgba(167,139,250,0.5)" : "none",
+            boxShadow: i < pin.length ? "0 0 8px color-mix(in srgb, var(--accent) 50%, transparent)" : "none",
           }} />
         ))}
       </div>

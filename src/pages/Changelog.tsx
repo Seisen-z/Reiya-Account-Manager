@@ -1,104 +1,58 @@
+import { useState } from "react";
 import { useLanguage } from "../context/LanguageContext";
 import { useUpdate } from "../context/UpdateContext";
 import { CHANGELOG, ChangeKind } from "../data/changelog";
-import { KofiButton } from "../components/KofiButton";
+import { openKofi } from "../components/KofiButton";
 
-const KIND_STYLE: Record<ChangeKind, { label: string; color: string; bg: string }> = {
-  new:      { label: "NEW",      color: "var(--green)", bg: "var(--green-dim)" },
-  improved: { label: "IMPROVED", color: "#A78BFA",       bg: "rgba(167,139,250,0.10)" },
-  fixed:    { label: "FIXED",    color: "var(--red)",   bg: "var(--red-dim)" },
-};
+const GROUPS: [ChangeKind, string][] = [["new", "New"], ["improved", "Improved"], ["fixed", "Fixed"]];
 
 function formatDate(iso: string | null): string {
   if (!iso) return "Not yet released";
-  const d = new Date(iso + "T00:00:00");
-  return d.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+  return new Date(iso + "T00:00:00").toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 }
 
+const versionName = (v: string) => (v === "Unreleased" ? "Next" : `v${v}`);
+
+/** Versions on the left, the notes for the chosen one on the right. */
 export default function Changelog() {
   const { t } = useLanguage();
   const { currentVersion } = useUpdate();
+  const [picked, setPicked] = useState<string | null>(null);
+  const release = CHANGELOG.find(r => r.version === picked) ?? CHANGELOG.find(r => r.version === currentVersion) ?? CHANGELOG[0];
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: "var(--bg)", overflow: "hidden" }}>
-      {/* Header */}
-      <div style={{
-        padding: "18px 24px",
-        borderBottom: "1px solid var(--g04)",
-        background: "var(--g01)",
-        backdropFilter: "blur(12px)",
-        flexShrink: 0,
-      }}>
-        <h1 style={{ fontSize: 14, fontWeight: 900, letterSpacing: "0.06em", color: "var(--t1)", margin: 0 }}>
-          {t("changelog")}
-        </h1>
-        <p style={{ fontSize: 10, fontWeight: 700, color: "var(--t3)", letterSpacing: "0.1em", marginTop: 3 }}>
-          {t("changelog_subtitle")}
+    <div className="settings">
+      <nav className="settings-nav" aria-label={t("changelog")}>
+        {CHANGELOG.map(r => (
+          <button key={r.version} className={`settings-nav-item ${r === release ? "active" : ""}`} onClick={() => setPicked(r.version)} style={{ flexShrink: 0 }}>
+            {versionName(r.version)}
+            {r.version === currentVersion && <span style={{ marginLeft: "auto", fontSize: 10.5, opacity: 0.6 }}>Installed</span>}
+          </button>
+        ))}
+      </nav>
+
+      <article className="settings-body scroll" style={{ flex: 1, overflowY: "auto" }}>
+        <header>
+          <h1 style={{ fontSize: 22, fontWeight: 800, letterSpacing: "-0.4px" }}>{release.title}</h1>
+          <div className="row-desc">{versionName(release.version)} · {formatDate(release.date)}</div>
+        </header>
+
+        {GROUPS.map(([kind, heading]) => {
+          const changes = release.changes.filter(c => c.kind === kind);
+          return changes.length > 0 && (
+            <section key={kind}>
+              <h2 style={{ fontSize: 13, fontWeight: 800, paddingBottom: 8, borderBottom: "1px solid var(--border)" }}>{heading}</h2>
+              <ul style={{ margin: "10px 0 0", paddingLeft: 18, display: "flex", flexDirection: "column", gap: 8 }}>
+                {changes.map(c => <li key={c.text} style={{ fontSize: 12.5, color: "var(--t2)", lineHeight: 1.65 }}>{c.text}</li>)}
+              </ul>
+            </section>
+          );
+        })}
+
+        <p className="row-desc" style={{ marginTop: 6 }}>
+          Reiya is kept up by donations. <button type="button" onClick={openKofi} style={{ border: "none", background: "none", padding: 0, font: "inherit", color: "var(--t1)", textDecoration: "underline", cursor: "pointer" }}>Support it on Ko-fi</button>.
         </p>
-      </div>
-
-      {/* Timeline */}
-      <div className="scroll" style={{ flex: 1, overflowY: "auto", padding: "20px 24px 40px" }}>
-        <div style={{ maxWidth: 720, margin: "0 auto", display: "flex", flexDirection: "column", gap: 14 }}>
-          <KofiButton variant="banner" />
-          {CHANGELOG.map(release => {
-            const isCurrent = currentVersion && release.version === currentVersion;
-            return (
-              <div
-                key={release.version}
-                className="card"
-                style={{
-                  padding: "16px 18px",
-                  borderRadius: 14,
-                  border: isCurrent ? "1px solid rgba(52,211,153,0.35)" : "1px solid var(--border)",
-                  background: "var(--surface)",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                  <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
-                    <span style={{ fontSize: 13, fontWeight: 900, color: "var(--t1)" }}>
-                      {release.version === "Unreleased" ? "Upcoming" : `v${release.version}`}
-                    </span>
-                    <span style={{ fontSize: 11.5, fontWeight: 700, color: "var(--t2)" }}>{release.title}</span>
-                    {isCurrent && (
-                      <span className="chip chip-green" style={{ fontSize: 9, padding: "2px 7px" }}>
-                        CURRENT
-                      </span>
-                    )}
-                  </div>
-                  <span style={{ fontSize: 10, color: "var(--t3)", fontWeight: 600, flexShrink: 0 }}>
-                    {formatDate(release.date)}
-                  </span>
-                </div>
-
-                <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
-                  {release.changes.map((c, i) => {
-                    const style = KIND_STYLE[c.kind];
-                    return (
-                      <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
-                        <span style={{
-                          flexShrink: 0,
-                          fontSize: 9,
-                          fontWeight: 800,
-                          letterSpacing: "0.05em",
-                          padding: "2px 7px",
-                          borderRadius: 6,
-                          color: style.color,
-                          background: style.bg,
-                          marginTop: 1,
-                        }}>
-                          {style.label}
-                        </span>
-                        <span style={{ fontSize: 12, color: "var(--t2)", lineHeight: 1.6 }}>{c.text}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      </article>
     </div>
   );
 }

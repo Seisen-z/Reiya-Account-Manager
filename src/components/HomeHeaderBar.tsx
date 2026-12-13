@@ -13,65 +13,13 @@ import {
   ChevronDownIcon,
   AlertTriangleIcon,
   ShieldCheckIcon,
-  MonitorIcon,
-  ChevronRightIcon,
 } from "./Icons";
-import { Account, Session } from "../pages/Home";
+import { Account } from "../pages/Home";
 import { AddAccountDisclosure } from "./AddAccountDisclosure";
-import Tooltip from "./ui/Tooltip";
-import { invoke } from "@tauri-apps/api/core";
-import { ToggleSwitch } from "../pages/Settings";
-
-/** A status pill. Pass onClick to make it a button. */
-function StatusPill({ icon, children, tone = "neutral", onClick, title, className }: {
-  icon: React.ReactNode;
-  children: React.ReactNode;
-  tone?: "neutral" | "green" | "red" | "amber";
-  onClick?: () => void;
-  title?: string;
-  className?: string;
-}) {
-  const [hov, setHov] = useState(false);
-  const colors = {
-    neutral: { fg: "var(--t2)", bg: "var(--g03)", border: "var(--g06)" },
-    green:   { fg: "var(--green)", bg: "var(--green-dim)", border: "rgba(52,211,153,0.25)" },
-    red:     { fg: "var(--red)", bg: "var(--red-dim)", border: "rgba(248,113,113,0.3)" },
-    amber:   { fg: "#FBBF24", bg: "rgba(251,191,36,0.1)", border: "rgba(251,191,36,0.25)" },
-  }[tone];
-  const clickable = !!onClick;
-  const pill = (
-    <div
-      className={className}
-      role={clickable ? "button" : undefined}
-      tabIndex={clickable ? 0 : undefined}
-      onClick={onClick}
-      onKeyDown={e => { if (clickable && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); onClick!(); } }}
-      onMouseEnter={() => setHov(true)}
-      onMouseLeave={() => setHov(false)}
-      style={{
-        display: "inline-flex", alignItems: "center", gap: 6, height: 30, padding: "0 12px", borderRadius: 99,
-        fontSize: 11.5, fontWeight: 700, whiteSpace: "nowrap", flexShrink: 0,
-        color: colors.fg, background: colors.bg,
-        border: `1px solid ${clickable && hov ? "var(--g15)" : colors.border}`,
-        cursor: clickable ? "pointer" : "default",
-        transition: "border-color .12s, transform .12s",
-        transform: clickable && hov ? "translateY(-1px)" : "none",
-      }}
-    >
-      <span style={{ display: "flex" }}>{icon}</span>
-      {children}
-      {clickable && <ChevronRightIcon size={11} style={{ opacity: hov ? 0.9 : 0.4 }} />}
-    </div>
-  );
-  return title ? <Tooltip content={title} position="bottom">{pill}</Tooltip> : pill;
-}
 
 export const HomeHeaderBar: FC<{
-  greeting: string;
+  search: React.ReactNode;
   accounts: Account[];
-  sessions: Session[];
-  favorites: number;
-  weekStats: { sessCount: number; timeStr: string };
   validCookies: number;
   loginLoading: boolean;
   addMenu: boolean;
@@ -86,36 +34,19 @@ export const HomeHeaderBar: FC<{
   cookieCheckError: boolean;
   onBulkCookieCheck: () => void;
   onUtilities: () => void;
-  /** Open the "Activity & stats" tab. */
-  onShowActivity?: () => void;
 }> = ({
-  greeting, accounts, sessions, weekStats, validCookies,
+  search, accounts, validCookies,
   loginLoading, addMenu, setAddMenu, addMenuRef,
   onManualLogin, onUserPassCombo, onClipboardCookie, onBulkCookies,
-  onPlayStats, bulkChecking, cookieCheckError, onBulkCookieCheck, onUtilities, onShowActivity,
+  onPlayStats, bulkChecking, cookieCheckError, onBulkCookieCheck, onUtilities,
 }) => {
-  const { t, language } = useLanguage();
+  const { t } = useLanguage();
   const accountPlan = useAccountPlan();
   const usedSlots = new Set(accounts.map(account => account.user_id)).size;
   const slots = accountSlotsFull(usedSlots, accountPlan.limit, accountPlan.plan, t);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const invalidCount = accounts.length - validCookies;
-
-  // Auto-sort Roblox windows quick toggle (same AutoSortRoblox setting as the Windows page).
-  const [autoSort, setAutoSort] = useState(false);
-  const settingsRef = useRef<any>({});
-  useEffect(() => {
-    invoke<any>("get_settings").then(d => { settingsRef.current = d ?? {}; setAutoSort(!!d?.AutoSortRoblox); }).catch(() => {});
-  }, []);
-  const toggleAutoSort = (v: boolean) => {
-    setAutoSort(v);
-    invoke<any>("get_settings").then(d => {
-      const next = { ...(d ?? settingsRef.current), AutoSortRoblox: v };
-      settingsRef.current = next;
-      return invoke("save_settings", { settings: next });
-    }).catch(() => setAutoSort(!v));
-  };
 
   // Close the "More" menu when clicking anywhere else or pressing Escape.
   useEffect(() => {
@@ -129,57 +60,24 @@ export const HomeHeaderBar: FC<{
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
   }, [moreOpen]);
 
-  const loginPill = accounts.length === 0 ? null : bulkChecking ? (
-    <StatusPill tone="amber" icon={<LoaderIcon size={12} style={{ animation: "spin 1s linear infinite" }} />}>
-      {t("hdr_checking_logins")}
-    </StatusPill>
+  const loginNotice = bulkChecking ? (
+    <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, fontWeight: 700, color: "var(--t2)", whiteSpace: "nowrap" }}>
+      <LoaderIcon size={12} style={{ animation: "spin 1s linear infinite" }} /> {t("hdr_checking_logins")}
+    </span>
   ) : invalidCount > 0 ? (
-    <StatusPill
-      tone="red"
-      icon={<AlertTriangleIcon size={12} />}
-      onClick={onBulkCookieCheck}
-      title={t("hdr_recheck_tip")}
-    >
+    <button className="btn btn-ghost" onClick={onBulkCookieCheck} title={t("hdr_recheck_tip")}
+      style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--red)", whiteSpace: "nowrap" }}>
+      <AlertTriangleIcon size={12} />
       {invalidCount} {invalidCount === 1 ? t("hdr_login_expired_one") : t("hdr_login_expired_many")}
-      {cookieCheckError && <span style={{ fontWeight: 600, opacity: 0.8 }}>· {t("hdr_still")}</span>}
-    </StatusPill>
-  ) : (
-    <StatusPill tone="green" icon={<ShieldCheckIcon size={12} />} onClick={onBulkCookieCheck} title={t("hdr_recheck_tip")}>
-      {t("hdr_all_logins_ok")}
-    </StatusPill>
-  );
+      {cookieCheckError && <span style={{ opacity: 0.8 }}>· {t("hdr_still")}</span>}
+    </button>
+  ) : null;
 
   return (
-    <div className="home-header" style={{ display: "flex", alignItems: "center", padding: "0 22px", height: 64, borderBottom: "1px solid var(--glass-line)", flexShrink: 0, gap: 18 }}>
-      {/* Greeting (date first, greeting last — seasonal themes decorate the last line) */}
-      <div style={{ flexShrink: 0 }}>
-        <div style={{ fontSize: 9.5, fontWeight: 700, color: "var(--t3)", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 3 }}>
-          {new Date().toLocaleDateString(language === "zh-cn" ? "zh-CN" : language, { weekday: "long", month: "long", day: "numeric" })}
-        </div>
-        <div style={{ fontSize: 17, fontWeight: 900, color: "var(--t1)", letterSpacing: "-0.4px", lineHeight: 1 }}>{greeting}</div>
-      </div>
-
-      <div style={{ width: 1, height: 30, background: "var(--g07)", flexShrink: 0 }} />
-
-      {/* Status pills */}
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 0, overflow: "hidden" }}>
-        {/* Most important first: in small windows the later pills hide before these do */}
-        {loginPill}
-        <StatusPill
-          tone={sessions.length > 0 ? "green" : "neutral"}
-          icon={sessions.length > 0
-            ? <span style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--green)", animation: "pulse-glow 2s ease-in-out infinite" }} />
-            : <MonitorIcon size={12} />}
-        >
-          {sessions.length} {t("home_running_count")}
-        </StatusPill>
-        <StatusPill icon={<BarChartIcon size={12} />} onClick={onShowActivity} title={onShowActivity ? t("hdr_week_tip") : undefined} className="hdr-hide-narrow">
-          {weekStats.timeStr} {t("hdr_this_week")}
-        </StatusPill>
-        <StatusPill icon={<UserIcon size={12} />} className="hdr-hide-md">
-          {accounts.length} {accounts.length === 1 ? t("hdr_account_one") : t("home_accounts_count")}
-        </StatusPill>
-      </div>
+    <div className="home-header" style={{ display: "flex", alignItems: "center", padding: "0 22px", height: 68, flexShrink: 0, gap: 12 }}>
+      {search}
+      <div style={{ flex: 1 }} />
+      {loginNotice}
 
       {/* Actions */}
       <div style={{ display: "flex", gap: 8, flexShrink: 0, alignItems: "center" }}>
@@ -188,13 +86,6 @@ export const HomeHeaderBar: FC<{
             <LoaderIcon size={10} style={{ animation: "spin 1s linear infinite" }} /> {t("login_open")}
           </span>
         )}
-
-        <Tooltip content={t("auto_sort_roblox_desc")} position="bottom">
-          <div style={{ display: "flex", alignItems: "center", gap: 8, height: 32, padding: "0 10px", borderRadius: 9, background: "var(--g03)", border: "1px solid var(--g06)" }}>
-            <span style={{ fontSize: 11.5, fontWeight: 800, color: "var(--t2)", whiteSpace: "nowrap" }}>{t("auto_sort_roblox")}</span>
-            <ToggleSwitch value={autoSort} onChange={toggleAutoSort} />
-          </div>
-        </Tooltip>
 
         <div ref={moreRef} style={{ position: "relative" }}>
           <button

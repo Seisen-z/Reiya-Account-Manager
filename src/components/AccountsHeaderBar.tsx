@@ -19,7 +19,7 @@ function Pill({ children, tone = "neutral", onClick, active, title }: {
     neutral: { fg: "var(--t2)", bg: "var(--g03)", bd: "var(--g06)" },
     green:   { fg: "var(--green)", bg: "var(--green-dim)", bd: "rgba(52,211,153,0.25)" },
     red:     { fg: "var(--red)", bg: "var(--red-dim)", bd: "rgba(248,113,113,0.3)" },
-    purple:  { fg: "#A78BFA", bg: "rgba(167,139,250,0.12)", bd: "rgba(167,139,250,0.3)" },
+    purple:  { fg: "var(--accent)", bg: "color-mix(in srgb, var(--accent) 12%, transparent)", bd: "color-mix(in srgb, var(--accent) 30%, transparent)" },
   }[tone];
   const Tag = onClick ? "button" : "span";
   return (

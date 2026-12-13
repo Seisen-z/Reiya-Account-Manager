@@ -16,7 +16,7 @@ export const BulkBtn: FC<{
         cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.5 : 1,
         border: primary ? "none" : `1px solid ${danger ? "rgba(248,113,113,0.3)" : accent ? `${accent}40` : "var(--g10)"}`,
         background: primary ? "var(--green)" : danger ? "rgba(248,113,113,0.08)" : accent ? `${accent}14` : "var(--g04)",
-        color: primary ? "#07080a" : danger ? "var(--red)" : accent ?? "var(--t2)",
+        color: primary ? "#000000" : danger ? "var(--red)" : accent ?? "var(--t2)",
         transition: "filter .12s",
         whiteSpace: "nowrap",
       }}
@@ -51,9 +51,9 @@ export const BulkActionBar: FC<{
   return (
     <div style={{
       padding: "10px 24px", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap",
-      background: "rgba(167,139,250,0.08)", borderBottom: "1px solid rgba(167,139,250,0.2)", flexShrink: 0,
+      background: "color-mix(in srgb, var(--accent) 8%, transparent)", borderBottom: "1px solid color-mix(in srgb, var(--accent) 20%, transparent)", flexShrink: 0,
     }}>
-      <span style={{ fontSize: 12, fontWeight: 900, color: "#A78BFA", marginRight: 2 }}>
+      <span style={{ fontSize: 12, fontWeight: 900, color: "var(--accent)", marginRight: 2 }}>
         {selectedCount} {t("accp_selected")}
       </span>
       {!allSelected && (
@@ -61,11 +61,11 @@ export const BulkActionBar: FC<{
           <CheckIcon size={11} /> {t("accp_select_all")}{visibleCount !== undefined ? ` (${visibleCount})` : ""}
         </button>
       )}
-      <div style={{ width: 1, height: 18, background: "rgba(167,139,250,0.25)", margin: "0 4px" }} />
-      <BulkBtn primary icon={<PlayIcon size={11} color="#07080a" />} label={t("accp_bulk_launch")} onClick={onLaunchAll} disabled={bulkLaunching} />
+      <div style={{ width: 1, height: 18, background: "color-mix(in srgb, var(--accent) 25%, transparent)", margin: "0 4px" }} />
+      <BulkBtn primary icon={<PlayIcon size={11} color="#000000" />} label={t("accp_bulk_launch")} onClick={onLaunchAll} disabled={bulkLaunching} />
       <BulkBtn icon={<ShieldCheckIcon size={12} />} label={t("accp_bulk_check")} onClick={onValidateAll} disabled={bulkLaunching} />
       <BulkBtn icon={<LayoutIcon size={12} />} label={t("accp_bulk_group")} onClick={onMoveToGroup} disabled={bulkLaunching} />
-      <BulkBtn icon={<SlidersIcon size={12} />} label={t("accp_bulk_edit")} onClick={onApplyLaunchPreset} disabled={bulkLaunching} accent="#A78BFA" />
+      <BulkBtn icon={<SlidersIcon size={12} />} label={t("accp_bulk_edit")} onClick={onApplyLaunchPreset} disabled={bulkLaunching} accent="#A3A3A3" />
       <BulkBtn icon={<TrashIcon size={12} />} label={t("accp_bulk_remove")} onClick={onDeleteAll} disabled={bulkLaunching} danger />
       {bulkStatus && (
         <span style={{ fontSize: 11, color: "var(--t2)", marginLeft: "auto", fontWeight: 600 }}>{bulkStatus}</span>

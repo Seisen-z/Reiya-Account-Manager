@@ -44,10 +44,9 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
       title={t("acc_row_hint")}
       style={{
         position: "relative", display: "flex", alignItems: "center", gap: 10,
-        margin: "2px 8px", padding: "8px 8px", borderRadius: 11, cursor: "pointer", userSelect: "none",
-        background: isSelected ? "var(--g06)" : hov ? "var(--g03)" : "transparent",
-        border: `1px solid ${isSelected ? "var(--g10)" : "transparent"}`,
-        transition: "background .12s, border-color .12s",
+        margin: "2px 14px", padding: "8px 9px", borderRadius: 10, cursor: "pointer", userSelect: "none",
+        background: isSelected ? "var(--surface-2)" : hov ? "var(--g05)" : "transparent",
+        transition: "background .12s",
       }}
     >
       {/* Multi-launch checkbox (shown on hover, or always once anything is ticked) */}
@@ -62,7 +61,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
               background: isChecked ? "var(--accent)" : "transparent",
               display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer",
             }}>
-            {isChecked && <CheckIcon size={10} color="#07080a" strokeWidth={3} />}
+            {isChecked && <CheckIcon size={10} color="var(--accent-text)" strokeWidth={3} />}
           </div>
         </Tooltip>
       </div>
@@ -74,7 +73,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
           : <div style={{ width: 38, height: 38, borderRadius: "50%", background: "var(--surface-3)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 800, color: "var(--t2)" }}>{account.username.slice(0, 2).toUpperCase()}</div>}
         <span style={{
           position: "absolute", bottom: 0, right: 0, width: 11, height: 11, borderRadius: "50%",
-          background: status.color, border: "2px solid var(--panel-bg)",
+          background: status.color, border: "2px solid var(--bg)",
           animation: status.pulse ? "pulse-glow 2s ease-in-out infinite" : "none",
         }} />
       </div>
@@ -132,7 +131,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
 
 function SectionLabel({ children, count }: { children: React.ReactNode; count?: number }) {
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "10px 18px 4px", fontSize: 9.5, fontWeight: 900, color: "var(--t3)", letterSpacing: "0.08em", textTransform: "uppercase" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "12px 23px 4px", fontSize: 9.5, fontWeight: 900, color: "var(--t3)", letterSpacing: "0.08em", textTransform: "uppercase" }}>
       {children}
       {count !== undefined && <span style={{ opacity: 0.6 }}>{count}</span>}
     </div>
@@ -242,81 +241,61 @@ export const AccountSidebar: FC<{
     );
   };
 
-  const chip = (active: boolean): React.CSSProperties => ({
-    padding: "4px 10px", borderRadius: 99, cursor: "pointer", fontSize: 10.5, fontWeight: 800, whiteSpace: "nowrap",
-    border: `1px solid ${active ? "var(--g15)" : "var(--g06)"}`,
-    background: active ? "var(--g10)" : "transparent",
-    color: active ? "var(--t1)" : "var(--t3)",
-    transition: "all .12s",
-  });
-
   return (
     <Fragment>
-      {/* Header */}
-      <div style={{ padding: "14px 14px 10px", flexShrink: 0, display: "flex", flexDirection: "column", gap: 10, borderBottom: "1px solid var(--glass-line-2)" }}>
+      {/* Header: same shape as the Settings section list */}
+      <div style={{ padding: "12px 14px 6px", flexShrink: 0, display: "flex", flexDirection: "column", gap: 10 }}>
+        <label className="settings-search" style={{ marginBottom: 0 }}>
+          <SearchIcon size={13} />
+          <input value={accSearch} onChange={e => setAccSearch(e.target.value)} placeholder={t("acc_search_placeholder")} aria-label={t("acc_search_placeholder")} />
+          {accSearch && (
+            <button onClick={() => setAccSearch("")} aria-label="Clear search"
+              style={{ border: "none", background: "transparent", color: "var(--t3)", cursor: "pointer", display: "flex", padding: 0 }}>
+              <XIcon size={11} />
+            </button>
+          )}
+        </label>
+
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 13, fontWeight: 900, color: "var(--t1)" }}>{t("accounts")}</span>
-          <span style={{ fontSize: 10, color: "var(--t3)", fontWeight: 700 }}>{accounts.length}</span>
+          <div className="segmented">
+            {(["all", "favorites", "valid"] as const).map(f => (
+              <button key={f} onClick={() => setAccFilter(f)} className={accFilter === f ? "active" : undefined}>
+                {f === "all" ? t("acc_filter_all") : f === "favorites" ? t("acc_filter_pinned") : t("acc_filter_ready")}
+              </button>
+            ))}
+          </div>
           <div style={{ flex: 1 }} />
           <Tooltip content={slots.full ? slots.reason : t("add_account")} position="bottom">
             <button
               onClick={openAddMenu}
               disabled={slots.full}
               aria-label={slots.full ? slots.reason : t("add_account")}
-              style={{ width: 26, height: 26, borderRadius: 8, border: "1px solid var(--g08)", background: "var(--g03)", cursor: slots.full ? "not-allowed" : "pointer", opacity: slots.full ? 0.45 : 1, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}
+              className="topbar-icon"
+              style={{ cursor: slots.full ? "not-allowed" : "pointer", opacity: slots.full ? 0.45 : 1 }}
             >
-              <PlusIcon size={13} color={slots.full ? "var(--t3)" : "var(--t1)"} />
+              <PlusIcon size={14} />
             </button>
           </Tooltip>
         </div>
 
-        {/* Search */}
-        <div style={{ position: "relative" }}>
-          <span style={{ position: "absolute", left: 9, top: "50%", transform: "translateY(-50%)", display: "flex", pointerEvents: "none" }}>
-            <SearchIcon size={12} color="var(--t3)" />
-          </span>
-          <input
-            value={accSearch}
-            onChange={e => setAccSearch(e.target.value)}
-            placeholder={t("acc_search_placeholder")}
-            style={{
-              width: "100%", height: 32, padding: "0 28px 0 28px", borderRadius: 9, outline: "none",
-              background: "var(--g03)", border: "1px solid var(--g06)", color: "var(--t1)", fontSize: 11.5,
-            }}
-          />
-          {accSearch && (
-            <button onClick={() => setAccSearch("")} aria-label="Clear search"
-              style={{ position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)", width: 20, height: 20, border: "none", background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}>
-              <XIcon size={11} color="var(--t3)" />
-            </button>
-          )}
-        </div>
-
-        {/* Filters: one row of chips + optional group picker */}
-        <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
-          {(["all", "favorites", "valid"] as const).map(f => (
-            <button key={f} onClick={() => setAccFilter(f)} style={chip(accFilter === f)}>
-              {f === "all" ? t("acc_filter_all") : f === "favorites" ? t("acc_filter_pinned") : t("acc_filter_ready")}
-            </button>
-          ))}
-          {accGroups.length > 0 && (
-            <select
-              value={accGroup ?? ""}
-              onChange={e => setAccGroup(e.target.value || null)}
-              aria-label={t("acc_group")}
-              style={{ ...chip(accGroup !== null), outline: "none", appearance: "auto", paddingRight: 4, maxWidth: 110, background: accGroup !== null ? "rgba(167,139,250,0.18)" : "transparent", color: accGroup !== null ? "#A78BFA" : "var(--t3)" }}
-            >
-              <option value="">{t("acc_group_all")}</option>
-              {accGroups.map(g => <option key={g} value={g}>{g}</option>)}
-            </select>
-          )}
-        </div>
+        {accGroups.length > 0 && (
+          <select
+            value={accGroup ?? ""}
+            onChange={e => setAccGroup(e.target.value || null)}
+            aria-label={t("acc_group")}
+            className="field"
+            style={{ cursor: "pointer" }}
+          >
+            <option value="">{t("acc_group_all")}</option>
+            {accGroups.map(g => <option key={g} value={g}>{g}</option>)}
+          </select>
+        )}
       </div>
 
       {/* Multi-launch selection bar */}
       {anyChecked && (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", flexShrink: 0, background: "rgba(167,139,250,0.10)", borderBottom: "1px solid rgba(167,139,250,0.2)" }}>
-          <span style={{ fontSize: 11, fontWeight: 800, color: "#A78BFA", flex: 1 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", flexShrink: 0, background: "color-mix(in srgb, var(--accent) 10%, transparent)", borderBottom: "1px solid color-mix(in srgb, var(--accent) 20%, transparent)" }}>
+          <span style={{ fontSize: 11, fontWeight: 800, color: "var(--accent)", flex: 1 }}>
             {multiSelected.size} {t("acc_ticked")}
           </span>
           {onCheckAll && (

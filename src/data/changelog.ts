@@ -40,6 +40,22 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.4.0", date: "2026-12-13", title: "A new look and lighter farming",
+    changes: [
+      { kind: "new", text: "Performance tab: three profiles, a recommendation for your PC, and controls for frame rate, graphics, CPU and memory across your accounts." },
+      { kind: "new", text: "Running now on Home shows every open account with a live preview, CPU and RAM use, and buttons to focus, hide or close it." },
+      { kind: "new", text: "Auto-sort fills the gap when a window closes, puts an account back in its own spot, and can leave your MAIN window alone." },
+      { kind: "improved", text: "New black and white design with the tabs on top, and a highlight that glides between options." },
+      { kind: "improved", text: "Windows tab rebuilt. Canvas sort can fill a screen with a ready-made layout in one click." },
+      { kind: "improved", text: "Windows are now split evenly between the monitors you pick." },
+      { kind: "improved", text: "Cleaner Changelog, Premium and Theme pages. Premium now lists how many accounts each plan can generate." },
+      { kind: "improved", text: "Play stats shows one list at a time, for accounts or games." },
+      { kind: "improved", text: "Simpler Home. Recently played shows up to 36 games on one page." },
+      { kind: "fixed", text: "Choosing a theme no longer turns off Run on startup." },
+      { kind: "fixed", text: "The right-click menu on an account near the bottom of the list now opens next to the pointer." },
+    ],
+  },
+  {
     version: "1.3.3", date: "2026-12-13", title: "Updates in their own window",
     changes: [
       { kind: "improved", text: "Reiya only tells you a new version is out. Update now closes Reiya and a separate window downloads and installs it, then reopens Reiya." },

@@ -423,7 +423,7 @@ export const AccountConfigSidebarModal: FC<{
           {/* TAB 2: GAMES & LAUNCH */}
           {activeTab === "games" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <span style={{ fontSize: 12, fontWeight: 900, color: "#A78BFA", letterSpacing: "-0.2px" }}>GAME LAUNCH CONFIGURATION</span>
+              <span style={{ fontSize: 12, fontWeight: 900, color: "var(--accent)", letterSpacing: "-0.2px" }}>GAME LAUNCH CONFIGURATION</span>
 
               <div>
                 <FieldLabel>{t("default_place_id_label")}</FieldLabel>
@@ -449,8 +449,8 @@ export const AccountConfigSidebarModal: FC<{
                 />
               </div>
 
-              <div style={{ padding: "11px 13px", background: "rgba(167,139,250,0.06)", borderRadius: 10, border: "1px solid rgba(167,139,250,0.2)", display: "flex", flexDirection: "column", gap: 9 }}>
-                <span style={{ fontSize: 10.5, fontWeight: 900, color: "#A78BFA" }}>PER-ACCOUNT LAUNCH PRESET</span>
+              <div style={{ padding: "11px 13px", background: "color-mix(in srgb, var(--accent) 6%, transparent)", borderRadius: 10, border: "1px solid color-mix(in srgb, var(--accent) 20%, transparent)", display: "flex", flexDirection: "column", gap: 9 }}>
+                <span style={{ fontSize: 10.5, fontWeight: 900, color: "var(--accent)" }}>PER-ACCOUNT LAUNCH PRESET</span>
                 <div>
                   <FieldLabel>Preset Name</FieldLabel>
                   <input className="field glass-input" value={launchPresetName} onChange={e => setLaunchPresetName(e.target.value)} placeholder="e.g. Main farming preset" style={{ width: "100%", height: 32, fontSize: 11, outline: "none" }} disabled={saving} />
@@ -515,7 +515,7 @@ export const AccountConfigSidebarModal: FC<{
           {/* TAB 3: NOTES & TAGS */}
           {activeTab === "notes" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <span style={{ fontSize: 12, fontWeight: 900, color: "#60A5FA", letterSpacing: "-0.2px" }}>NOTES & CUSTOM TAGS</span>
+              <span style={{ fontSize: 12, fontWeight: 900, color: "var(--accent)", letterSpacing: "-0.2px" }}>NOTES & CUSTOM TAGS</span>
 
               <div>
                 <FieldLabel>{t("tags_label")}</FieldLabel>

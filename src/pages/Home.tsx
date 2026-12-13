@@ -15,8 +15,7 @@ import {
   PinIcon,
 } from "../components/Icons";
 import { AccountSidebar } from "../components/AccountSidebar";
-import { LiveSessionsList } from "../components/LiveSessionsList";
-import { ActivityPanel } from "../components/ActivityPanel";
+import NowPlaying from "../components/NowPlaying";
 import { SingleCookieImportModal } from "../components/SingleCookieImportModal";
 import { BulkCookieImportModal } from "../components/BulkCookieImportModal";
 import { ComboImportModal } from "../components/ComboImportModal";
@@ -26,19 +25,16 @@ import { RemoveGameConfirmModal } from "../components/RemoveGameConfirmModal";
 import { SetAccountGroupModal } from "../components/SetAccountGroupModal";
 import { AccountConfigSidebarModal } from "../components/AccountConfigSidebarModal";
 import { AccountDetailsDumpModal } from "../components/AccountDetailsDumpModal";
-import { SessionDetailsModal } from "../components/SessionDetailsModal";
 import { SavePasswordPromptModal } from "../components/SavePasswordPromptModal";
 import { HomeHeaderBar } from "../components/HomeHeaderBar";
 import { LaunchBar } from "../components/LaunchBar";
 import { PinnedGamesSection } from "../components/PinnedGamesSection";
 import { useSavedGames } from "../context/SavedGamesContext";
 import { RecentGamesSection } from "../components/RecentGamesSection";
-import SessionBento from "../components/ui/index";
 import Tooltip from "../components/ui/Tooltip";
 import { useConfirm } from "../components/ConfirmDialog";
 import { GameIcon } from "../components/GameIcon";
 import { GameSearchBox, type GameSearchResult } from "../components/GameSearchBox";
-import { useBootstrapper as useBootstrapperContext } from "../context/BootstrapperContext";
 
 /* â"€â"€ Types â"€â"€ */
 export interface Account {
@@ -150,15 +146,9 @@ export default function Home() {
   const location = useLocation();
   const { t } = useLanguage();
   const confirmDialog = useConfirm();
-  const { status: bootstrapperStatus } = useBootstrapperContext();
-  // Real multi-instance state for the "System status" card (null = not loaded yet)
-  const [multiInstance, setMultiInstance] = useState<boolean | null>(null);
-  useEffect(() => {
-    invoke<boolean>("get_multi_instance").then(setMultiInstance).catch(() => setMultiInstance(null));
-  }, []);
   const [accounts,       setAccounts]     = useState<Account[]>(() => homeCache.accounts);
   const [sessions,       setSessions]       = useState<Session[]>(() => homeCache.sessions);
-  const [events,         setEvents]         = useState<EventEntry[]>(() => homeCache.events);
+  const [, setEvents] = useState<EventEntry[]>(() => homeCache.events);
   const [sessionHistory, setSessionHistory] = useState<SessionRecord[]>(() => homeCache.sessionHistory);
   const [recentGames,    setRecentGames]    = useState<RecentGame[]>(() => homeCache.recentGames);
   const [thumbs,         setThumbs]         = useState<Record<string, string>>(() => homeCache.thumbs);
@@ -335,19 +325,6 @@ export default function Home() {
     setTimeout(() => setToasts(p => p.filter(t => t.id !== id)), 3200);
   }, []);
 
-  // Feature 8: Launch history
-  const [launchHistory, setLaunchHistory] = useState<Array<{userId:number; username:string; placeId:string; gameName:string}>>(() => {
-    try { return JSON.parse(localStorage.getItem("reiya_launch_history") || "[]"); } catch { return []; }
-  });
-  const pushLaunchHistory = useCallback((userId: number, username: string, placeId: string, gameName: string) => {
-    setLaunchHistory(prev => {
-      const entry = {userId,username,placeId,gameName};
-      const next = [entry, ...prev.filter(h => !(h.userId===userId && h.placeId===placeId))].slice(0,6);
-      localStorage.setItem("reiya_launch_history", JSON.stringify(next));
-      return next;
-    });
-  }, []);
-
   // Feature 9: Pinned games — backed by the shared SavedGamesContext so Home
   // and the Utilities page always agree on what's pinned (they used to keep
   // separate, unsynced localStorage lists).
@@ -356,9 +333,6 @@ export default function Home() {
   const togglePinGame = useCallback((g: RecentGame) => {
     toggleSaved({ placeId: g.placeId, name: g.name, creator: g.creator, iconUrl: g.iconUrl, privateServer: g.privateServer });
   }, [toggleSaved]);
-
-  // Feature 10: Session detail popover
-  const [sessionDetail, setSessionDetail] = useState<Session | null>(null);
 
   // Feature 5: Refs for arrow key navigation
   const selAccountRef = useRef<number|null>(null);
@@ -370,22 +344,6 @@ export default function Home() {
   // Feature 6: Game search state
   const [gameSearch, setGameSearch] = useState("");
 
-  // Main area tab: "games" (default) or "activity" (stats, history, event log)
-  const [homeTab, setHomeTab] = useState<"games" | "activity">(() => {
-    try { return localStorage.getItem("reiya_home_tab") === "activity" ? "activity" : "games"; } catch { return "games"; }
-  });
-  // Quick tips card (first-time users)
-  const [tipsDone, setTipsDone] = useState<boolean>(() => {
-    try { return localStorage.getItem("reiya_home_tips_done") === "true"; } catch { return true; }
-  });
-  const dismissTips = () => {
-    setTipsDone(true);
-    try { localStorage.setItem("reiya_home_tips_done", "true"); } catch { /* ignore */ }
-  };
-  const switchTab = (tab: "games" | "activity") => {
-    setHomeTab(tab);
-    try { localStorage.setItem("reiya_home_tab", tab); } catch { /* ignore */ }
-  };
 
   // Feature 4: Checking state for re-validate button
   const [reValidating, setReValidating] = useState(false);
@@ -539,7 +497,7 @@ export default function Home() {
         playedAt: r.start_time,
       });
     }
-    if (synthetic.length > 0) setRecentGames(synthetic.slice(0, 20));
+    if (synthetic.length > 0) setRecentGames(synthetic.slice(0, 36));
   }, [recentGames, sessionHistory]);
 
   // Fetch thumbnails for all known place IDs (recent games + session history)
@@ -651,11 +609,7 @@ export default function Home() {
   }, [launchPlaceId, recentGames]);
 
   /* â"€â"€ Derived â"€â"€ */
-  const hour     = new Date().getHours();
-  const greeting = hour < 12 ? t("good_morning") : hour < 18 ? t("good_afternoon") : t("good_evening");
-
   const validCookies = accounts.filter(a => a.cookie_status === "Valid").length;
-  const favorites    = accounts.filter(a => a.is_favorite).length;
 
   const activeUserIds = useMemo(() => new Set(
     sessions.map(session => session.user_id).filter((id): id is number => id !== null),
@@ -667,64 +621,6 @@ export default function Home() {
     return map;
   }, [sessions]);
 
-  // Weekly stats from session history (last 7 days)
-  const weekStats = useMemo(() => {
-    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    const week = sessionHistory.filter(r => new Date(r.start_time).getTime() >= cutoff);
-    const sessCount = week.length;
-    const minutes   = week.reduce((s, r) => s + r.duration_minutes, 0);
-    const uniqueAcc = new Set(week.map(r => r.username)).size;
-    const hours     = Math.floor(minutes / 60);
-    const mins      = minutes % 60;
-    const timeStr   = minutes < 60 ? `${minutes}m` : `${hours}h ${mins}m`;
-    return { sessCount, minutes, uniqueAcc, timeStr };
-  }, [sessionHistory]);
-
-  // 7-day graph from session history (by start_time)
-  const graphData = useMemo(() => {
-    const days: { day: string; dateStr: string; sessions: number }[] = [];
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      days.push({
-        dateStr: d.toDateString(),
-        day:     d.toLocaleDateString("en-US", { weekday: "short" }),
-        sessions: 0,
-      });
-    }
-    for (const r of sessionHistory) {
-      const ds = new Date(r.start_time).toDateString();
-      const bucket = days.find(b => b.dateStr === ds);
-      if (bucket) bucket.sessions++;
-    }
-    return days.map(({ day, sessions }) => ({ day, sessions }));
-  }, [sessionHistory]);
-
-  // Last 5 session history records for "Recent Activity"
-  const recentActivity = sessionHistory.slice(0, 5);
-
-  // Top games {t("by_total_playtime_lbl")} from all session history
-  const topGames = useMemo(() => {
-    const map = new Map<string, { placeId: string; name: string; minutes: number; sessions: number }>();
-    for (const r of sessionHistory) {
-      const key = r.place_id;
-      const existing = map.get(key);
-      if (existing) {
-        existing.minutes += r.duration_minutes;
-        existing.sessions++;
-      } else {
-        map.set(key, { placeId: r.place_id, name: r.game_name || "Unknown", minutes: r.duration_minutes, sessions: 1 });
-      }
-    }
-    return Array.from(map.values())
-      .sort((a, b) => b.minutes - a.minutes)
-      .slice(0, 6)
-      .map(g => {
-        const rg = recentGames.find(x => x.placeId === g.placeId);
-        const thumbnailUrl = thumbs[g.placeId] || rg?.iconUrl; // fresh first; saved links can go stale
-        return { ...g, thumbnailUrl };
-      });
-  }, [sessionHistory, recentGames, thumbs]);
 
   // Accounts grouped by group name for the left panel
   const accGroups = useMemo(() => {
@@ -886,12 +782,6 @@ export default function Home() {
     } catch (err) {
       showToast("Failed to copy details: " + err, "error");
     }
-  };
-
-  const handleCopySessionPid = () => {
-    if (!sessionDetail) return;
-    navigator.clipboard.writeText(String(sessionDetail.pid));
-    showToast("PID copied!", "success");
   };
 
   const handleSavePasswordSubmit = async () => {
@@ -1228,7 +1118,6 @@ export default function Home() {
         pushAccGameHistory(selAccount, launchGame);
       }
       // Feature 8: Push launch history
-      pushLaunchHistory(selAccount, account.username, effectivePlaceId || "", effectiveGameName || "");
       refreshActivitySoon();
     } catch (e) {
       setLaunchError(String(e));
@@ -1255,7 +1144,6 @@ export default function Home() {
           useBootstrapper,
         });
         if (effectivePlaceId && launchGame) pushAccGameHistory(userId, launchGame);
-        pushLaunchHistory(userId, account.username, effectivePlaceId || "", effectiveGameName || "");
         return null;
       } catch {
         return account.username;
@@ -1297,23 +1185,6 @@ export default function Home() {
     } catch (e) {
       setLaunchError(String(e));
     }
-  };
-
-  const handleKillOne = async (pid: number) => {
-    await invoke("kill_session", { pid }).catch(() => {});
-    setSessions(prev => prev.filter(s => s.pid !== pid));
-    setEvents(await invoke<EventEntry[]>("get_event_log").catch(() => []));
-  };
-
-  const handleKillAll = async () => {
-    if (!(await confirmDialog({
-      title: `Close all ${sessions.length} running Roblox ${sessions.length === 1 ? "window" : "windows"}?`,
-      message: "Every account that's playing right now will be disconnected.",
-      confirmLabel: "Kill all",
-      danger: true,
-    }))) return;
-    await invoke("kill_all_sessions").catch(() => {});
-    setSessions([]);
   };
 
   const handleSelectRecentGame = (placeId: string) => {
@@ -1366,35 +1237,11 @@ export default function Home() {
       onSubmit={() => handleComboImport(comboText)}
     />
 
-    {/* ── TOP HEADER BAR ── */}
-    <HomeHeaderBar
-      greeting={greeting}
-      accounts={accounts}
-      sessions={sessions}
-      favorites={favorites}
-      weekStats={weekStats}
-      validCookies={validCookies}
-      loginLoading={loginLoading}
-      addMenu={addMenu}
-      setAddMenu={setAddMenu}
-      addMenuRef={addMenuRef}
-      onManualLogin={handleManualLogin}
-      onUserPassCombo={() => { setComboText(""); setLoginError(""); setShowUserPass(true); }}
-      onClipboardCookie={handleOpenCookieMenu}
-      onBulkCookies={() => { setBulkText(""); setBulkResults([]); setShowBulk(true); }}
-      onPlayStats={() => setShowPlayStats(true)}
-      bulkChecking={bulkChecking}
-      cookieCheckError={cookieCheckError}
-      onBulkCookieCheck={handleBulkCookieCheck}
-      onUtilities={() => navigate("/utilities")}
-      onShowActivity={() => switchTab("activity")}
-    />
-
     {/* ── BODY: accounts (left) + main tabs (right) ── */}
     <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
 
     {/* LEFT: Accounts panel */}
-    <div style={{ width: 250, borderRight: "1px solid var(--glass-line)", display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--panel-bg)", flexShrink: 0 }}>
+    <div style={{ width: 270, paddingLeft: 8, display: "flex", flexDirection: "column", overflow: "hidden", flexShrink: 0 }}>
       <AccountSidebar
         accounts={accounts}
         loading={initialLoading}
@@ -1442,44 +1289,13 @@ export default function Home() {
         setAddMenu={setAddMenu}
       />
 
-      {/* Live Sessions — bottom of accounts panel */}
-      <LiveSessionsList
-        sessions={sessions}
-        onRefresh={() => invoke<Session[]>("get_live_sessions").then(setSessions).catch(() => {})}
-        onKillAll={handleKillAll}
-        onKillOne={handleKillOne}
-        onShowDetail={setSessionDetail}
-      />
     </div>
 
-    {/* MAIN: tabs (Games / Activity & stats) */}
+    {/* MAIN: what is running, then your games */}
     <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
 
-      {/* Tab bar */}
-      <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "12px 22px 0", borderBottom: "1px solid var(--glass-line-2)", flexShrink: 0 }}>
-        {([
-          { id: "games" as const, label: t("home_tab_games") },
-          { id: "activity" as const, label: t("home_activity_stats") },
-        ]).map(tab => {
-          const active = homeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => switchTab(tab.id)}
-              style={{
-                padding: "8px 14px 10px", border: "none", background: "transparent", cursor: "pointer",
-                fontSize: 12.5, fontWeight: 800, color: active ? "var(--t1)" : "var(--t3)",
-                borderBottom: `2px solid ${active ? "var(--t1)" : "transparent"}`, marginBottom: -1,
-                transition: "color .15s, border-color .15s",
-              }}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-        <div style={{ flex: 1 }} />
-        {homeTab === "games" && (
-          <div style={{ marginBottom: 8 }}>
+      <HomeHeaderBar
+        search={
             <GameSearchBox
               value={gameSearch}
               onChange={setGameSearch}
@@ -1494,11 +1310,27 @@ export default function Home() {
               onPickGame={handlePickSearchedGame}
               onInvalid={() => showToast("Type at least 2 letters to search, or paste a Place ID / game link", "info")}
             />
-          </div>
-        )}
-      </div>
+        }
+        accounts={accounts}
+        loginLoading={loginLoading}
+        validCookies={validCookies}
+        addMenu={addMenu}
+        setAddMenu={setAddMenu}
+        addMenuRef={addMenuRef}
+        onManualLogin={handleManualLogin}
+        onUserPassCombo={() => { setComboText(""); setLoginError(""); setShowUserPass(true); }}
+        onClipboardCookie={handleOpenCookieMenu}
+        onBulkCookies={() => { setBulkText(""); setBulkResults([]); setShowBulk(true); }}
+        onPlayStats={() => setShowPlayStats(true)}
+        bulkChecking={bulkChecking}
+        cookieCheckError={cookieCheckError}
+        onBulkCookieCheck={handleBulkCookieCheck}
+        onUtilities={() => navigate("/utilities")}
+      />
 
-      <div className="scroll" style={{ flex: 1, padding: "18px 22px 24px", display: "flex", flexDirection: "column", gap: 0 }}>
+      <div className="scroll" style={{ flex: 1, padding: "4px 22px 24px", display: "flex", flexDirection: "column", gap: 0 }}>
+
+      <NowPlaying />
 
       {/* Welcome card for brand-new users */}
       {!initialLoading && accounts.length === 0 && (
@@ -1510,102 +1342,14 @@ export default function Home() {
           <button
             onClick={e => { e.stopPropagation(); setAddMenu(true); }}
             className="btn glow-btn halloween-primary"
-            style={{ flexShrink: 0, padding: "11px 20px", borderRadius: 10, fontSize: 12.5, fontWeight: 900, background: "#FFFFFF", color: "#07080a", border: "none", cursor: "pointer" }}
+            style={{ flexShrink: 0, padding: "11px 20px", borderRadius: 10, fontSize: 12.5, fontWeight: 900, background: "#FFFFFF", color: "#000000", border: "none", cursor: "pointer" }}
           >
             + {t("home_welcome_cta")}
           </button>
         </div>
       )}
 
-      {homeTab === "games" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 26 }}>
-          {/* Quick tips — shown once for new users, until dismissed */}
-          {accounts.length > 0 && !tipsDone && (
-            <div style={{ padding: "16px 18px", borderRadius: 16, background: "linear-gradient(135deg, rgba(167,139,250,0.12) 0%, var(--g01) 100%)", border: "1px solid rgba(167,139,250,0.25)" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-                <span style={{ fontSize: 13, fontWeight: 900, color: "var(--t1)" }}>{t("tips_title")}</span>
-                <div style={{ flex: 1 }} />
-                <button
-                  onClick={dismissTips}
-                  className="btn btn-ghost"
-                  style={{ padding: "5px 12px", borderRadius: 8, fontSize: 11, fontWeight: 800 }}
-                >
-                  {t("tips_done")}
-                </button>
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
-                {[
-                  { n: 1, title: t("tips_1_title"), body: t("tips_1_body") },
-                  { n: 2, title: t("tips_2_title"), body: t("tips_2_body") },
-                  { n: 3, title: t("tips_3_title"), body: t("tips_3_body") },
-                ].map(step => (
-                  <div key={step.n} style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                    <span style={{ width: 22, height: 22, borderRadius: "50%", background: "#A78BFA", color: "#07080a", fontSize: 11, fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{step.n}</span>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 12, fontWeight: 800, color: "var(--t1)" }}>{step.title}</div>
-                      <div style={{ fontSize: 11, color: "var(--t2)", marginTop: 3, lineHeight: 1.5 }}>{step.body}</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Jump back in: last launches, one click to repeat */}
-          {launchHistory.length > 0 && (
-            <div>
-              <div className="section-title" style={{ marginBottom: 10 }}>{t("home_launch_again")}</div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 10 }}>
-                {launchHistory.map((h, i) => {
-                  const acc = accounts.find(a => a.user_id === h.userId);
-                  const savedIcon = h.placeId ? recentGames.find(g => g.placeId === h.placeId)?.iconUrl : undefined;
-                  return (
-                    <button
-                      key={i}
-                      onClick={() => {
-                        if (acc) {
-                          setSelAccount(h.userId);
-                          localStorage.setItem("reiya_last_account", String(h.userId));
-                        }
-                        if (h.placeId) {
-                          setLaunchPlaceId(h.placeId);
-                          localStorage.setItem("reiya_last_place_id", h.placeId);
-                        }
-                        setTimeout(() => document.dispatchEvent(new CustomEvent("reiya-launch-shortcut")), 50);
-                      }}
-                      title={`Launch @${h.username} into ${h.gameName || h.placeId || "the Roblox app"}`}
-                      style={{
-                        display: "flex", alignItems: "center", gap: 10, padding: 8, borderRadius: 12, cursor: "pointer",
-                        background: "var(--g02)", border: "1px solid var(--g05)", textAlign: "left", minWidth: 0,
-                        transition: "background .15s, border-color .15s",
-                      }}
-                      onMouseEnter={e => { e.currentTarget.style.background = "var(--g04)"; e.currentTarget.style.borderColor = "var(--g10)"; }}
-                      onMouseLeave={e => { e.currentTarget.style.background = "var(--g02)"; e.currentTarget.style.borderColor = "var(--g05)"; }}
-                    >
-                      <div style={{ position: "relative", width: 42, height: 42, flexShrink: 0 }}>
-                        <div style={{ width: 42, height: 42, borderRadius: 9, overflow: "hidden", background: "var(--g04)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                          {h.placeId
-                            ? <GameIcon placeId={h.placeId} urls={[thumbs[h.placeId], savedIcon]} />
-                            : <GamepadIcon size={18} color="var(--t3)" />}
-                        </div>
-                        {acc?.avatar_url && (
-                          <img src={acc.avatar_url} alt="" style={{ position: "absolute", right: -5, bottom: -5, width: 20, height: 20, borderRadius: "50%", objectFit: "cover", border: "2px solid var(--bg)" }} />
-                        )}
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 11.5, fontWeight: 800, color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{h.gameName || h.placeId || "Roblox App"}</div>
-                        <div style={{ fontSize: 10, color: "var(--t3)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>@{h.username}</div>
-                      </div>
-                      <span style={{ width: 26, height: 26, borderRadius: "50%", background: "var(--g08)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                        <PlayIcon size={10} color="var(--t1)" />
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
           <PinnedGamesSection
             pinnedGames={savedGames}
             launchPlaceId={launchPlaceId}
@@ -1652,25 +1396,6 @@ export default function Home() {
             </div>
           )}
         </div>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <SessionBento
-            weekStats={weekStats}
-            graphData={graphData}
-            topGames={topGames}
-            status={{
-              multiInstance,
-              bootstrapper: {
-                enabled: useBootstrapper,
-                installed: bootstrapperStatus ? !!bootstrapperStatus.exe_path : null,
-                version: bootstrapperStatus?.installed_version ?? null,
-              },
-              logins: { ready: validCookies, total: accounts.length },
-            }}
-          />
-          <ActivityPanel recentActivity={recentActivity} events={events} inline />
-        </div>
-      )}
 
       </div>{/* end main scroll */}
     </div>{/* end main column */}
@@ -1749,15 +1474,13 @@ export default function Home() {
           Math.floor(window.innerHeight * 0.88),
           flipUp ? spaceAbove : spaceBelow
         );
-        const topVal = flipUp
-          ? Math.max(PAD, accountMenu.y - maxH)
-          : accountMenu.y;
         return (
         <div
           onClick={e => e.stopPropagation()}
           style={{
             position: "fixed",
-            top: topVal,
+            // Opening upward, pin the bottom edge to the pointer so a short menu stays next to it.
+            ...(flipUp ? { bottom: window.innerHeight - accountMenu.y } : { top: accountMenu.y }),
             left: Math.min(accountMenu.x, window.innerWidth - MENU_W - PAD),
             zIndex: 9999,
             background: "var(--modal-bg)",
@@ -1940,12 +1663,6 @@ export default function Home() {
         onCopy={handleCopyDumpDetails}
       />
 
-      <SessionDetailsModal
-        session={sessionDetail}
-        onClose={() => setSessionDetail(null)}
-        onCopyPid={handleCopySessionPid}
-      />
-
       <SavePasswordPromptModal
         prompt={savePasswordPrompt}
         savePasswordInput={savePasswordInput}
@@ -2001,7 +1718,7 @@ export function GameCard({ g, isSelected, hasPrivateServer, thumb, onSelect, onC
 
         {/* Selected marker */}
         {isSelected && (
-          <div style={{ position: "absolute", left: 8, bottom: 8, zIndex: 4, padding: "2px 8px", borderRadius: 99, background: "#FFFFFF", color: "#07080a", fontSize: 9.5, fontWeight: 900 }}>
+          <div style={{ position: "absolute", left: 8, bottom: 8, zIndex: 4, padding: "2px 8px", borderRadius: 99, background: "#FFFFFF", color: "#000000", fontSize: 9.5, fontWeight: 900 }}>
             ✓ Selected
           </div>
         )}
@@ -2045,7 +1762,7 @@ export function GameCard({ g, isSelected, hasPrivateServer, thumb, onSelect, onC
                 onMouseEnter={e => e.currentTarget.style.transform = "scale(1.1)"}
                 onMouseLeave={e => e.currentTarget.style.transform = "scale(1)"}
               >
-                <PlayIcon size={15} color="#07080a" />
+                <PlayIcon size={15} color="#000000" />
               </div>
             </Tooltip>
           </div>
@@ -2058,34 +1775,6 @@ export function GameCard({ g, isSelected, hasPrivateServer, thumb, onSelect, onC
           <div style={{ fontSize: 9.5, color: "var(--t3)", marginTop: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.creator}</div>
         )}
       </div>
-    </div>
-  );
-}
-
-export function SegmentedProgress({ pct, color, count = 22 }: { pct: number; color: string; count?: number }) {
-  const active = Math.round((pct / 100) * count);
-  return (
-    <div style={{ display: "flex", gap: 2 }}>
-      {Array.from({ length: count }).map((_, i) => (
-        <div key={i} style={{
-          height: 10, width: 4, borderRadius: 1,
-          background: i < active ? color : "var(--g04)",
-          transition: "background-color .15s ease",
-        }} />
-      ))}
-    </div>
-  );
-}
-
-export function MetricTag({ label, value }: { label: string; value: string | number }) {
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: 6, borderRadius: 6, border: "1px solid var(--g06)", background: "var(--g02)", padding: "1.5px 7px 1.5px 5px" }}>
-      <span style={{
-        display: "flex", alignItems: "center", justifyContent: "center",
-        width: 14, height: 14, borderRadius: 3, border: "1px solid var(--g08)",
-        fontSize: 8, fontWeight: 900, color: "var(--t3)", textTransform: "uppercase",
-      }}>{label}</span>
-      <span style={{ fontSize: 10, fontWeight: 800, color: "var(--t2)" }}>{value}</span>
     </div>
   );
 }

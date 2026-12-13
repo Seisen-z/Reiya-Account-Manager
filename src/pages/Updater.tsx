@@ -75,7 +75,7 @@ export default function Updater() {
   const close = () => void getCurrentWindow().close();
 
   return (
-    <div style={{ height: "100vh", boxSizing: "border-box", display: "flex", flexDirection: "column", background: "#07080a", color: "#F0F1F6", border: "1px solid #22232b", font: '14px/1.5 "Segoe UI", Inter, sans-serif', userSelect: "none", overflow: "hidden" }}>
+    <div style={{ height: "100vh", boxSizing: "border-box", display: "flex", flexDirection: "column", background: "#000000", color: "#F0F1F6", border: "1px solid #22232b", font: '14px/1.5 "Segoe UI", Inter, sans-serif', userSelect: "none", overflow: "hidden" }}>
       <header data-tauri-drag-region style={{ height: 44, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 8px 0 16px", borderBottom: "1px solid #1a1b22" }}>
         <span data-tauri-drag-region style={{ fontWeight: 600, fontSize: 13, color: "#A3A7BD" }}>Reiya Setup</span>
         <div style={{ display: "flex", gap: 2 }}>

@@ -85,7 +85,7 @@ export default function Onboarding({ onDone }: Props) {
 
   return (
     <div style={{
-      position: "fixed", inset: 0, zIndex: 99999, background: "#07080a",
+      position: "fixed", inset: 0, zIndex: 99999, background: "#000000",
       display: "flex", alignItems: "center", justifyContent: "center", padding: 24,
       opacity: exiting ? 0 : 1, transition: "opacity 0.35s ease", overflow: "auto",
     }}>
@@ -164,7 +164,7 @@ export default function Onboarding({ onDone }: Props) {
                 autoFocus
                 style={{
                   height: 44, padding: "0 26px", borderRadius: 12, border: "none",
-                  background: ACCENT, color: "#07080a", fontSize: 13.5, fontWeight: 900, cursor: "pointer",
+                  background: ACCENT, color: "#000000", fontSize: 13.5, fontWeight: 900, cursor: "pointer",
                   display: "flex", alignItems: "center", gap: 8, boxShadow: `0 6px 22px ${ACCENT}38`, fontFamily: "inherit",
                 }}
               >
@@ -211,8 +211,8 @@ function Avatar({ letter, color }: { letter: string; color: string }) {
 
 function WelcomeVisual() {
   const accounts = [
-    { n: "Main", c: "#60A5FA", s: "Playing" },
-    { n: "Alt 1", c: "#A78BFA", s: "Playing" },
+    { n: "Main", c: "#A3A3A3", s: "Playing" },
+    { n: "Alt 1", c: "#A3A3A3", s: "Playing" },
     { n: "Alt 2", c: "#FBBF24", s: "Ready" },
   ];
   return (
@@ -236,9 +236,9 @@ function WelcomeVisual() {
 
 function LaunchVisual({ t }: { t: (k: string) => string }) {
   const steps = [
-    { n: 1, label: t("ob_launch_v1"), node: <div style={{ display: "flex", alignItems: "center", gap: 10 }}><Avatar letter="M" color="#60A5FA" /><span style={{ fontSize: 12.5, fontWeight: 800, color: "#F0F1F6" }}>Main</span></div> },
+    { n: 1, label: t("ob_launch_v1"), node: <div style={{ display: "flex", alignItems: "center", gap: 10 }}><Avatar letter="M" color="#A3A3A3" /><span style={{ fontSize: 12.5, fontWeight: 800, color: "#F0F1F6" }}>Main</span></div> },
     { n: 2, label: t("ob_launch_v2"), node: <div style={{ display: "flex", alignItems: "center", gap: 10 }}><div style={{ width: 30, height: 30, borderRadius: 8, background: "linear-gradient(135deg,#F59E0B,#EF4444)" }} /><span style={{ fontSize: 12.5, fontWeight: 800, color: "#F0F1F6" }}>Blox Fruits</span></div> },
-    { n: 3, label: t("ob_launch_v3"), node: <div style={{ height: 32, padding: "0 18px", borderRadius: 9, background: "#fff", color: "#07080a", fontSize: 12, fontWeight: 900, display: "flex", alignItems: "center", gap: 6 }}>▶ {t("launch")}</div> },
+    { n: 3, label: t("ob_launch_v3"), node: <div style={{ height: 32, padding: "0 18px", borderRadius: 9, background: "#fff", color: "#000000", fontSize: 12, fontWeight: 900, display: "flex", alignItems: "center", gap: 6 }}>▶ {t("launch")}</div> },
   ];
   return (
     <div style={{ width: "100%", maxWidth: 330, display: "flex", flexDirection: "column", gap: 8 }}>
@@ -246,7 +246,7 @@ function LaunchVisual({ t }: { t: (k: string) => string }) {
         <div key={s.n}>
           <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12 * i }}
             style={{ ...panel, display: "flex", alignItems: "center", gap: 12, padding: "12px 14px" }}>
-            <span style={{ width: 24, height: 24, borderRadius: "50%", background: ACCENT, color: "#07080a", fontSize: 11.5, fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{s.n}</span>
+            <span style={{ width: 24, height: 24, borderRadius: "50%", background: ACCENT, color: "#000000", fontSize: 11.5, fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{s.n}</span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 10, fontWeight: 800, color: "rgba(255,255,255,0.45)", letterSpacing: "0.06em", marginBottom: 6 }}>{s.label.toUpperCase()}</div>
               {s.node}
@@ -272,7 +272,7 @@ function AddVisual({ t }: { t: (k: string) => string }) {
         {ways.map((w, i) => (
           <motion.div key={w.title} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.06 * i }}
             style={{ ...panel, padding: "14px 13px", position: "relative", border: i === 0 ? `1px solid ${ACCENT}66` : panel.border }}>
-            {w.tag && <span style={{ position: "absolute", top: -8, right: 10, fontSize: 9, fontWeight: 900, padding: "2px 7px", borderRadius: 6, background: ACCENT, color: "#07080a" }}>{w.tag}</span>}
+            {w.tag && <span style={{ position: "absolute", top: -8, right: 10, fontSize: 9, fontWeight: 900, padding: "2px 7px", borderRadius: 6, background: ACCENT, color: "#000000" }}>{w.tag}</span>}
             <div style={{ fontSize: 20 }}>{w.icon}</div>
             <div style={{ fontSize: 12.5, fontWeight: 800, color: "#F0F1F6", marginTop: 8 }}>{w.title}</div>
             <div style={{ fontSize: 10.5, color: "rgba(255,255,255,0.5)", marginTop: 3, lineHeight: 1.4 }}>{w.sub}</div>
@@ -302,9 +302,8 @@ function SafeVisual() {
 
 function TourVisual({ t }: { t: (k: string) => string }) {
   const pages = [
-    { name: t("home"), desc: t("ob_tour_home"), c: "#60A5FA" },
-    { name: t("accounts"), desc: t("ob_tour_accounts"), c: "#A78BFA" },
-    { name: "Hub", desc: t("ob_tour_hub"), c: ACCENT },
+    { name: t("home"), desc: t("ob_tour_home"), c: "#A3A3A3" },
+    { name: t("accounts"), desc: t("ob_tour_accounts"), c: "#A3A3A3" },
     { name: "Bootstrapper", desc: t("ob_tour_boot"), c: "#FBBF24" },
     { name: t("settings"), desc: t("ob_tour_settings"), c: "#94A3B8" },
   ];

@@ -44,313 +44,77 @@ export default function ThemePage() {
   };
 
   const filtered = THEMES.filter(t => tab === "seasonal" ? t.seasonal : !t.seasonal && t.category === tab);
-  const darkCount = THEMES.filter(t => !t.seasonal && t.category === "dark").length;
-  const lightCount = THEMES.filter(t => t.category === "light").length;
+  const sections: [Tab, string][] = [["dark", "Dark"], ["light", "Light"], ["seasonal", "Seasonal"]];
 
   return (
-    <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--bg)", overflow: "hidden" }}>
+    <div className="settings">
+      <nav className="settings-nav" aria-label="Theme categories">
+        {sections.map(([id, label]) => (
+          <button key={id} className={`settings-nav-item ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>{label}</button>
+        ))}
+      </nav>
 
-      {/* Header */}
-      <div style={{
-        padding: "20px 28px 0",
-        borderBottom: "1px solid var(--g05)",
-        flexShrink: 0,
-        background: `linear-gradient(135deg, ${activeTheme.vars["--accent"]}08 0%, transparent 60%)`,
-      }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
+      <div className="settings-body scroll" style={{ flex: 1, overflowY: "auto" }}>
+        <div className="settings-head">
           <div>
-            <h1 style={{ fontSize: 17, fontWeight: 900, letterSpacing: "-0.3px", color: "var(--t1)", margin: 0 }}>
-              Theme
-            </h1>
-            <p style={{ fontSize: 11, color: "var(--t3)", marginTop: 3, margin: "3px 0 0" }}>
-              Choose a visual style — changes apply instantly
-            </p>
+            <h1>Theme</h1>
+            <p>Changes apply straight away.</p>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            {(saving || saved) && (
-              <span style={{
-                fontSize: 11, fontWeight: 700,
-                color: saved ? "var(--green)" : "var(--t2)",
-                display: "flex", alignItems: "center", gap: 5,
-                padding: "5px 12px", borderRadius: 8,
-                background: saved ? "rgba(52,211,153,0.08)" : "var(--g04)",
-                border: `1px solid ${saved ? "rgba(52,211,153,0.2)" : "var(--g06)"}`,
-              }}>
-                {saving ? "Saving..." : "✓ Saved"}
-              </span>
-            )}
-            <div style={{
-              padding: "6px 14px", borderRadius: 8,
-              background: activeTheme.vars["--accent"] + "18",
-              border: `1px solid ${activeTheme.vars["--accent"]}35`,
-              fontSize: 11, fontWeight: 700,
-              color: activeTheme.vars["--accent"],
-              display: "flex", alignItems: "center", gap: 7,
-            }}>
-              <div style={{ width: 8, height: 8, borderRadius: "50%", background: activeTheme.vars["--accent"], boxShadow: `0 0 6px ${activeTheme.vars["--accent"]}` }} />
-              {activeTheme.name}
+          <span className="row-desc" role="status">{saving ? "Saving…" : saved ? "Saved" : activeTheme.name}</span>
+        </div>
+
+        <div className="settings-group">
+          <div className="setting-row">
+            <div style={{ minWidth: 0 }}>
+              <div className="row-title">Holiday themes</div>
+              <div className="row-desc">{automatic ? (holiday ? `${holiday.name} is on now.` : "Switches for holidays, then back to your theme.") : "Off. Your chosen theme stays during holidays."}</div>
+            </div>
+            <div className="row-actions">
+              <button className="btn btn-ghost" onClick={useAutomaticTheme} disabled={automatic}>{automatic ? "On" : "Turn on"}</button>
             </div>
           </div>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14, padding: "10px 12px", borderRadius: 10, border: "1px solid var(--border)", background: "var(--surface-2)" }}>
-          <span style={{ flex: 1, fontSize: 11, color: "var(--t2)" }}>{automatic ? (holiday ? `${holiday.name} is active. Seasonal themes repeat every year.` : "Automatic mode is on. Your normal theme returns between holidays.") : "Manual mode: your chosen theme stays selected, even during holidays."}</span>
-          <button className="btn btn-ghost" onClick={useAutomaticTheme} disabled={automatic}>{automatic ? "Automatic · On" : "Use automatic theme"}</button>
-        </div>
-        <details className="seasonal-calendar">
-          <summary>Annual holiday calendar · {year}</summary>
-          <div className="seasonal-calendar-grid">{schedule.map(event => <div key={event.name}><b>{event.name}</b><span>{formatHolidayDates(event)}</span></div>)}</div>
-          <p>Uses your computer’s local date. Lunar New Year takes priority over Valentine’s Day on a shared date, and Easter takes priority over Earth Day. Easter uses the Gregorian calendar. Lunar New Year uses Hong Kong Observatory dates.</p>
-          {!lunarNewYearDate(year)&&<p>Lunar New Year automatic dates cover 2026–2100. Outside that range, its manual theme remains available.</p>}
-        </details>
-        {/* Tabs */}
-        <div style={{ display: "flex", gap: 0 }}>
-          {([
-            { id: "seasonal" as Tab, label: "Seasonal", count: THEMES.filter(t => t.seasonal).length, icon: "🎃" },
-            { id: "dark" as Tab, label: "Dark", count: darkCount, icon: "🌙" },
-            { id: "light" as Tab, label: "Light", count: lightCount, icon: "☀️" },
-          ]).map(({ id, label, count, icon }) => {
-            const active = tab === id;
-            return (
-              <button
-                key={id}
-                onClick={() => setTab(id)}
-                style={{
-                  display: "flex", alignItems: "center", gap: 7,
-                  padding: "9px 18px",
-                  border: "none", background: "transparent",
-                  color: active ? "var(--t1)" : "var(--t3)",
-                  fontSize: 12, fontWeight: active ? 700 : 500,
-                  cursor: "pointer", transition: "all .15s",
-                  borderBottom: active ? "2px solid var(--accent)" : "2px solid transparent",
-                  marginBottom: -1,
-                }}
-                onMouseEnter={e => { if (!active) e.currentTarget.style.color = "var(--t2)"; }}
-                onMouseLeave={e => { if (!active) e.currentTarget.style.color = "var(--t3)"; }}
-              >
-                <span style={{ fontSize: 13 }}>{icon}</span>
-                {label}
-                <span style={{
-                  fontSize: 9, fontWeight: 800,
-                  padding: "1px 6px", borderRadius: 99,
-                  background: active ? "var(--accent-dim)" : "var(--g05)",
-                  color: active ? "var(--accent)" : "var(--t3)",
-                  border: active ? "1px solid var(--accent)" : "1px solid var(--g06)",
-                  transition: "all .15s",
-                }}>{count}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Theme grid */}
-      <div className="scroll" style={{ flex: 1, padding: "20px 28px 28px" }}>
-        <div style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
-          gap: 14,
-        }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: 14 }}>
           {filtered.map(theme => (
-            <ThemeCard
-              key={theme.id}
-              theme={theme}
-              active={activeTheme.id === theme.id}
-              onSelect={() => handleSelect(theme)}
-            />
+            <ThemeCard key={theme.id} theme={theme} active={activeTheme.id === theme.id} onSelect={() => handleSelect(theme)} />
           ))}
         </div>
+
+        {tab === "seasonal" && (
+          <section>
+            <h2 style={{ fontSize: 13, fontWeight: 800, marginBottom: 4 }}>Holiday dates, {year}</h2>
+            {schedule.map(event => (
+              <div key={event.name} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "8px 0", borderBottom: "1px solid var(--border)", fontSize: 12 }}>
+                <span>{event.name}</span>
+                <span style={{ color: "var(--t2)" }}>{formatHolidayDates(event)}</span>
+              </div>
+            ))}
+            <p className="row-desc" style={{ marginTop: 10 }}>Uses your computer’s local date. Lunar New Year takes priority over Valentine’s Day on a shared date, and Easter takes priority over Earth Day. Easter uses the Gregorian calendar. Lunar New Year uses Hong Kong Observatory dates.</p>
+            {!lunarNewYearDate(year) && <p className="row-desc">Lunar New Year automatic dates cover 2026–2100. Outside that range, its manual theme remains available.</p>}
+          </section>
+        )}
       </div>
     </div>
   );
 }
 
+/** A small window drawn in the theme's own colours. */
 function ThemeCard({ theme, active, onSelect }: { theme: Theme; active: boolean; onSelect: () => void }) {
-  const [hovered, setHovered] = useState(false);
-  const isLight = theme.category === "light";
-
+  const v = theme.vars;
   return (
-    <button
-      aria-label={`${theme.name} theme`}
-      aria-pressed={active}
-      onClick={onSelect}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        all: "unset",
-        cursor: "pointer",
-        display: "flex",
-        flexDirection: "column",
-        borderRadius: 16,
-        overflow: "hidden",
-        border: active
-          ? `2px solid ${theme.vars["--accent"]}`
-          : hovered
-            ? `2px solid ${theme.vars["--accent"]}50`
-            : `2px solid ${isLight ? "rgba(0,0,0,0.10)" : "var(--g07)"}`,
-        boxShadow: active
-          ? `0 0 0 3px ${theme.vars["--accent"]}18, 0 8px 32px rgba(0,0,0,0.4)`
-          : hovered
-            ? "0 6px 24px rgba(0,0,0,0.3)"
-            : "0 2px 12px rgba(0,0,0,0.25)",
-        transition: "all .15s",
-        transform: active ? "translateY(-2px)" : hovered ? "translateY(-1px)" : "none",
-        position: "relative",
-      }}
-    >
-      {/* ── Preview window mockup ── */}
-      <div style={{
-        height: 148,
-        background: theme.vars["--bg"],
-        padding: 12,
-        display: "flex",
-        gap: 8,
-        position: "relative",
-        overflow: "hidden",
-      }}>
-        {theme.artwork && <img src={theme.artwork} alt="" style={{ position: "absolute", bottom: 0, right: 0, width: "100%", pointerEvents: "none", zIndex: 1 }} />}
-        {!theme.artwork && theme.seasonalIcon && <span aria-hidden="true" style={{position:'absolute',right:12,bottom:5,fontSize:48,color:theme.vars['--accent'],opacity:.3,pointerEvents:'none'}}>{theme.seasonalIcon}</span>}
-        {/* Accent glow */}
-        <div style={{
-          position: "absolute", top: -30, right: -30,
-          width: 120, height: 120, borderRadius: "50%",
-          background: theme.vars["--accent"] + "12",
-          filter: "blur(30px)",
-          pointerEvents: "none",
-        }} />
-
-        {/* Fake sidebar */}
-        <div style={{
-          width: 44, flexShrink: 0,
-          background: theme.vars["--surface"],
-          borderRadius: 8,
-          padding: "8px 6px",
-          display: "flex",
-          flexDirection: "column",
-          gap: 5,
-          border: `1px solid ${theme.vars["--border"]}`,
-        }}>
-          <div style={{ width: 20, height: 20, borderRadius: 5, background: theme.vars["--accent"], marginBottom: 4, alignSelf: "center" }} />
-          {[0, 1, 2, 3].map(i => (
-            <div key={i} style={{
-              width: "100%", height: 7, borderRadius: 3,
-              background: i === 1 ? theme.vars["--accent"] + "25" : theme.vars["--surface-2"],
-              border: i === 1 ? `1px solid ${theme.vars["--accent"]}35` : "none",
-              display: "flex", alignItems: "center", justifyContent: "center",
-            }}>
-              <div style={{
-                width: "50%", height: 3, borderRadius: 2,
-                background: i === 1 ? theme.vars["--accent"] + "90" : theme.vars["--t3"] + "70",
-              }} />
-            </div>
-          ))}
-        </div>
-
-        {/* Fake main content */}
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 7 }}>
-          {/* Header bar */}
-          <div style={{
-            background: theme.vars["--surface"],
-            borderRadius: 6, padding: "5px 8px",
-            display: "flex", alignItems: "center", gap: 5,
-            border: `1px solid ${theme.vars["--border"]}`,
-          }}>
-            <div style={{ width: 6, height: 6, borderRadius: "50%", background: theme.vars["--accent"] }} />
-            <div style={{ flex: 1, height: 3, borderRadius: 2, background: theme.vars["--t2"] + "30" }} />
-            <div style={{ width: 18, height: 5, borderRadius: 3, background: theme.vars["--accent"], opacity: 0.7 }} />
-          </div>
-
-          {/* Cards row */}
-          <div style={{ display: "flex", gap: 5, flex: 1 }}>
-            {[theme.vars["--green"], theme.vars["--accent"], theme.vars["--t3"]].map((c, i) => (
-              <div key={i} style={{
-                flex: 1,
-                background: theme.vars["--surface-2"],
-                borderRadius: 6,
-                border: `1px solid ${theme.vars["--border"]}`,
-                padding: "6px 5px",
-                display: "flex",
-                flexDirection: "column",
-                gap: 4,
-              }}>
-                <div style={{ width: "60%", height: 3, borderRadius: 2, background: c + "70" }} />
-                <div style={{ width: "80%", height: 2, borderRadius: 2, background: theme.vars["--t3"] + "40" }} />
-                <div style={{ width: "40%", height: 2, borderRadius: 2, background: theme.vars["--t3"] + "30" }} />
-              </div>
-            ))}
-          </div>
-
-          {/* Launch button row */}
-          <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
-            <div style={{
-              padding: "4px 10px", borderRadius: 5,
-              background: theme.vars["--accent"],
-              fontSize: 7, fontWeight: 900,
-              color: theme.vars["--accent-text"],
-              letterSpacing: "0.05em",
-            }}>LAUNCH</div>
-            <div style={{ width: 30, height: 12, borderRadius: 4, background: theme.vars["--surface"], border: `1px solid ${theme.vars["--border"]}` }} />
-          </div>
-        </div>
-
-        {/* Active check badge */}
-        {active && (
-          <div style={{
-            position: "absolute", top: 8, right: 8,
-            width: 22, height: 22, borderRadius: "50%",
-            background: theme.vars["--accent"],
-            display: "flex", alignItems: "center", justifyContent: "center",
-            boxShadow: `0 0 10px ${theme.vars["--accent"]}80`,
-          }}>
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none"
-              stroke={theme.vars["--accent-text"]} strokeWidth="3"
-              strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
-          </div>
-        )}
+    <button aria-label={`${theme.name} theme`} aria-pressed={active} onClick={onSelect}
+      style={{ background: "none", border: "none", padding: 0, cursor: "pointer", textAlign: "left", color: "var(--t1)", font: "inherit" }}>
+      <div style={{ position: "relative", height: 104, borderRadius: 12, overflow: "hidden", background: v["--bg"], border: `2px solid ${active ? "var(--accent)" : "var(--border)"}` }}>
+        {theme.artwork && <img src={theme.artwork} alt="" style={{ position: "absolute", bottom: 0, right: 0, width: "100%", pointerEvents: "none" }} />}
+        <div style={{ position: "absolute", left: 10, right: 10, top: 10, height: 14, borderRadius: 5, background: v["--surface-2"] }} />
+        <div style={{ position: "absolute", left: 10, top: 32, width: "45%", height: 5, borderRadius: 3, background: v["--t1"] }} />
+        <div style={{ position: "absolute", left: 10, top: 44, width: "65%", height: 5, borderRadius: 3, background: v["--t3"] }} />
+        <div style={{ position: "absolute", left: 10, bottom: 10, width: 52, height: 18, borderRadius: 5, background: v["--accent"] }} />
       </div>
-
-      {/* ── Label + color palette ── */}
-      <div style={{
-        padding: "11px 14px 13px",
-        background: theme.vars["--surface"],
-        borderTop: `1px solid ${theme.vars["--border"]}`,
-      }}>
-        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 9 }}>
-          <div>
-            <div style={{ fontSize: 13, fontWeight: 800, color: theme.vars["--t1"], lineHeight: 1 }}>{theme.name}</div>
-            <div style={{ fontSize: 10, color: theme.vars["--t3"], marginTop: 3 }}>{theme.description}</div>
-          </div>
-          {active && (
-            <span style={{
-              fontSize: 8.5, fontWeight: 800, letterSpacing: "0.06em",
-              color: theme.vars["--accent"],
-              padding: "2px 7px", borderRadius: 99,
-              background: theme.vars["--accent"] + "18",
-              border: `1px solid ${theme.vars["--accent"]}30`,
-            }}>ACTIVE</span>
-          )}
-        </div>
-
-        {/* Color swatch row */}
-        <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
-          {[
-            { label: "BG",      color: theme.vars["--bg"] },
-            { label: "Surface", color: theme.vars["--surface-2"] },
-            { label: "Accent",  color: theme.vars["--accent"] },
-            { label: "Text",    color: theme.vars["--t1"] },
-            { label: "Green",   color: theme.vars["--green"] },
-            { label: "Red",     color: theme.vars["--red"] },
-          ].map(({ label, color }) => (
-            <div key={label} title={`${label}: ${color}`} style={{
-              width: 16, height: 16, borderRadius: 4,
-              background: color,
-              border: isLight ? "1px solid rgba(0,0,0,0.12)" : "1px solid var(--g08)",
-              flexShrink: 0,
-            }} />
-          ))}
-        </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+        <span className={`row-radio ${active ? "on" : ""}`} />
+        <span style={{ fontSize: 12.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{theme.name}</span>
       </div>
     </button>
   );

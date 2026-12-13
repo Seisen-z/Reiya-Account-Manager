@@ -124,7 +124,7 @@ const inputStyle: React.CSSProperties = {
 function StateChip({ state }: { state: AccountState }) {
   const map: Record<AccountState, { label: string; color: string; bg: string }> = {
     pending:  { label: "Pending",  color: "var(--t3)",    bg: "var(--surface-2)" },
-    running:  { label: "Running",  color: "#60a5fa",      bg: "rgba(96,165,250,0.12)" },
+    running:  { label: "Running",  color: "var(--accent)",      bg: "color-mix(in srgb, var(--accent) 12%, transparent)" },
     done:     { label: "Done ✓",   color: "var(--green)", bg: "rgba(34,197,94,0.12)" },
     failed:   { label: "Failed",   color: "var(--red)",   bg: "rgba(248,113,113,0.12)" },
   };
@@ -213,7 +213,7 @@ function AccountDetailsCard({ username, details, sample }: { username: string; d
 const PLAN_TAG: Record<string, { text: string; color: string; border: string }> = {
   free:     { text: "FREE",     color: "var(--t3)", border: "var(--border)" },
   pro:      { text: "PRO",      color: "#f5c542",   border: "rgba(245,197,66,0.4)" },
-  business: { text: "BUSINESS", color: "#a78bfa",   border: "rgba(167,139,250,0.4)" },
+  business: { text: "BUSINESS", color: "var(--accent)",   border: "color-mix(in srgb, var(--accent) 40%, transparent)" },
 };
 
 /** Generate-cooldown card: a dark panel on the right drains as the timer runs down. */
@@ -855,7 +855,7 @@ export default function AccountGenerator() {
                 padding: "10px 0",
                 borderRadius: 9,
                 border: "none",
-                background: running ? "rgba(239,68,68,0.15)" : "var(--accent, #6366f1)",
+                background: running ? "rgba(239,68,68,0.15)" : "var(--accent)",
                 color: running ? "#f87171" : "var(--accent-text, #0a0a0a)",
                 fontWeight: 800,
                 fontSize: 13,
@@ -903,7 +903,7 @@ export default function AccountGenerator() {
             Progress & Results
           </span>
           {running && (
-            <span style={{ fontSize: 10, background: "rgba(96,165,250,0.12)", color: "#60a5fa", padding: "2px 8px", borderRadius: 99, fontWeight: 700 }}>
+            <span style={{ fontSize: 10, background: "color-mix(in srgb, var(--accent) 12%, transparent)", color: "var(--accent)", padding: "2px 8px", borderRadius: 99, fontWeight: 700 }}>
               {doneCount + failedCount}/{count} done
             </span>
           )}
@@ -916,9 +916,9 @@ export default function AccountGenerator() {
           <button
             onClick={() => setPreview(p => !p)}
             style={{
-              background: preview ? "rgba(96,165,250,0.12)" : "var(--surface-2)",
+              background: preview ? "color-mix(in srgb, var(--accent) 12%, transparent)" : "var(--surface-2)",
               border: "1px solid var(--border)", borderRadius: 7, cursor: "pointer",
-              color: preview ? "#60a5fa" : "var(--t2)", fontSize: 10.5, fontWeight: 700, padding: "4px 10px",
+              color: preview ? "var(--accent)" : "var(--t2)", fontSize: 10.5, fontWeight: 700, padding: "4px 10px",
             }}
           >
             {preview ? "Hide sample" : "Preview sample"}
@@ -999,13 +999,13 @@ export default function AccountGenerator() {
                   width: 26, height: 26, borderRadius: "50%", flexShrink: 0,
                   background: row.state === "done" ? "rgba(34,197,94,0.15)"
                     : row.state === "failed" ? "rgba(248,113,113,0.15)"
-                    : row.state === "running" ? "rgba(96,165,250,0.15)"
+                    : row.state === "running" ? "color-mix(in srgb, var(--accent) 15%, transparent)"
                     : "var(--surface-2)",
                   display: "flex", alignItems: "center", justifyContent: "center",
                   fontSize: 10, fontWeight: 800,
                   color: row.state === "done" ? "var(--green)"
                     : row.state === "failed" ? "var(--red)"
-                    : row.state === "running" ? "#60a5fa"
+                    : row.state === "running" ? "var(--accent)"
                     : "var(--t3)",
                 }}>
                   {row.state === "done" ? "✓" : row.state === "failed" ? "✗" : row.state === "running"
@@ -1018,7 +1018,7 @@ export default function AccountGenerator() {
                   </div>
                 </div>
                 {row.sample && (
-                  <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.06em", color: "#60a5fa", background: "rgba(96,165,250,0.12)", padding: "2px 7px", borderRadius: 5 }}>
+                  <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.06em", color: "var(--accent)", background: "color-mix(in srgb, var(--accent) 12%, transparent)", padding: "2px 7px", borderRadius: 5 }}>
                     SAMPLE · NOT REAL
                   </span>
                 )}
@@ -1056,8 +1056,8 @@ export default function AccountGenerator() {
                         {/* Dot */}
                         <div style={{
                           width: 13, height: 13, borderRadius: "50%", flexShrink: 0, marginTop: 3,
-                          background: isDone ? "var(--green)" : isFailed ? "var(--red)" : isLast && row.state === "running" ? "#60a5fa" : "var(--surface-2)",
-                          border: `1.5px solid ${isDone ? "var(--green)" : isFailed ? "var(--red)" : isLast && row.state === "running" ? "#60a5fa" : "var(--border)"}`,
+                          background: isDone ? "var(--green)" : isFailed ? "var(--red)" : isLast && row.state === "running" ? "var(--accent)" : "var(--surface-2)",
+                          border: `1.5px solid ${isDone ? "var(--green)" : isFailed ? "var(--red)" : isLast && row.state === "running" ? "var(--accent)" : "var(--border)"}`,
                           display: "flex", alignItems: "center", justifyContent: "center",
                           zIndex: 1,
                         }}>

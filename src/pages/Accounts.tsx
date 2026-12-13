@@ -1039,9 +1039,9 @@ export default function Accounts() {
                 <button
                   onClick={e => { e.stopPropagation(); setAddMenu(true); }}
                   className="btn glow-btn halloween-primary"
-                  style={{ marginTop: 4, padding: "10px 18px", borderRadius: 10, fontSize: 12.5, fontWeight: 900, background: "#FFFFFF", color: "#07080a", border: "none", cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}
+                  style={{ marginTop: 4, padding: "10px 18px", borderRadius: 10, fontSize: 12.5, fontWeight: 900, background: "#FFFFFF", color: "#000000", border: "none", cursor: "pointer", display: "flex", alignItems: "center", gap: 6 }}
                 >
-                  <PlusIcon size={12} color="#07080a" /> {t("home_welcome_cta")}
+                  <PlusIcon size={12} color="#000000" /> {t("home_welcome_cta")}
                 </button>
               </>
             ) : (
@@ -1284,7 +1284,7 @@ export function AccountDetailModal({
               style={{
                 position: "absolute", bottom: 0, right: 0,
                 width: 12, height: 12, borderRadius: "50%",
-                background: statusColor, border: "2px solid #07080a",
+                background: statusColor, border: "2px solid #000000",
               }}
             />
           </div>
@@ -1361,10 +1361,10 @@ export function AccountDetailModal({
 
           {/* Games Info Box */}
           <div style={{ padding: 14, background: "var(--g03)", borderRadius: 12, border: "1px solid var(--g05)", display: "flex", flexDirection: "column", gap: 8 }}>
-            <span style={{ fontSize: 10, fontWeight: 900, color: "#A78BFA", letterSpacing: "0.08em" }}>GAMES & DEFAULTS</span>
+            <span style={{ fontSize: 10, fontWeight: 900, color: "var(--accent)", letterSpacing: "0.08em" }}>GAMES & DEFAULTS</span>
             <div style={{ fontSize: 11, display: "flex", justifyContent: "space-between", color: "var(--t2)" }}>
               <span style={{ color: "var(--t3)" }}>Default Game:</span>
-              <span style={{ fontWeight: 700, color: "#DDD6FE" }}>{account.default_game_name || (account.default_place_id ? `Place ${account.default_place_id}` : "None")}</span>
+              <span style={{ fontWeight: 700, color: "var(--accent)" }}>{account.default_game_name || (account.default_place_id ? `Place ${account.default_place_id}` : "None")}</span>
             </div>
             <div style={{ fontSize: 11, display: "flex", justifyContent: "space-between", color: "var(--t2)" }}>
               <span style={{ color: "var(--t3)" }}>Last Played Game:</span>
@@ -1375,7 +1375,7 @@ export function AccountDetailModal({
                 <span style={{ fontSize: 9.5, color: "var(--t3)", fontWeight: 700 }}>Recent Games History ({history.length}):</span>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
                   {history.map((g, i) => (
-                    <span key={i} style={{ fontSize: 9, padding: "2px 6px", borderRadius: 4, background: "rgba(167,139,250,0.12)", color: "#C4B5FD", border: "1px solid rgba(167,139,250,0.25)" }}>
+                    <span key={i} style={{ fontSize: 9, padding: "2px 6px", borderRadius: 4, background: "color-mix(in srgb, var(--accent) 12%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 25%, transparent)" }}>
                       🎮 {g.name}
                     </span>
                   ))}
@@ -1390,7 +1390,7 @@ export function AccountDetailModal({
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <span style={{ fontSize: 10, fontWeight: 900, color: "var(--t3)", letterSpacing: "0.08em" }}>NOTES & TAGS</span>
             {!isEditing ? (
-              <button onClick={() => setIsEditing(true)} style={{ background: "none", border: "none", color: "#60A5FA", fontSize: 10, fontWeight: 700, cursor: "pointer" }}>
+              <button onClick={() => setIsEditing(true)} style={{ background: "none", border: "none", color: "var(--accent)", fontSize: 10, fontWeight: 700, cursor: "pointer" }}>
                 Edit Notes
               </button>
             ) : (
@@ -1408,7 +1408,7 @@ export function AccountDetailModal({
           {account.tags && account.tags.length > 0 && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 4 }}>
               {account.tags.map(t => (
-                <span key={t} onClick={() => { onTagClick(t); onClose(); }} style={{ fontSize: 9, fontWeight: 700, padding: "2px 7px", borderRadius: 4, background: "rgba(96,165,250,0.1)", color: "#60A5FA", border: "1px solid rgba(96,165,250,0.2)", cursor: "pointer" }}>
+                <span key={t} onClick={() => { onTagClick(t); onClose(); }} style={{ fontSize: 9, fontWeight: 700, padding: "2px 7px", borderRadius: 4, background: "color-mix(in srgb, var(--accent) 10%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 20%, transparent)", cursor: "pointer" }}>
                   #{t}
                 </span>
               ))}
@@ -1492,7 +1492,7 @@ export function GameThumbnailBadge({ placeId, size = 26, onLaunch }: { placeId: 
           cursor: onLaunch ? "pointer" : "default", flexShrink: 0, transition: "all .15s ease",
           boxShadow: "0 2px 6px rgba(0,0,0,0.35)",
         }}
-        onMouseEnter={e => { if (onLaunch) { e.currentTarget.style.transform = "scale(1.15)"; e.currentTarget.style.borderColor = "#A78BFA"; } }}
+        onMouseEnter={e => { if (onLaunch) { e.currentTarget.style.transform = "scale(1.15)"; e.currentTarget.style.borderColor = "var(--accent)"; } }}
         onMouseLeave={e => { e.currentTarget.style.transform = "scale(1)"; e.currentTarget.style.borderColor = "var(--g07)"; }}
       >
         <GameIcon placeId={placeId} alt={label} placeholderSize={Math.round(size * 0.5)} />
@@ -1592,8 +1592,8 @@ function AccountCard({
       title={isSelected ? t("acc_untick") : t("accp_select_tip")}
       style={{
         width: 18, height: 18, borderRadius: 6, flexShrink: 0, cursor: "pointer",
-        border: `2px solid ${isSelected ? "#A78BFA" : "var(--g15)"}`,
-        background: isSelected ? "#A78BFA" : "var(--bg)",
+        border: `2px solid ${isSelected ? "var(--accent)" : "var(--g15)"}`,
+        background: isSelected ? "var(--accent)" : "var(--bg)",
         display: "flex", alignItems: "center", justifyContent: "center",
         opacity: showCheckbox ? 1 : 0, transition: "opacity .12s",
       }}
@@ -1727,8 +1727,8 @@ function AccountCard({
 
   const shell: React.CSSProperties = {
     position: "relative",
-    background: isSelected ? "rgba(167,139,250,0.08)" : hovered ? "var(--g03)" : "var(--g02)",
-    border: `1px solid ${isSelected ? "rgba(167,139,250,0.45)" : state === "expired" ? "rgba(248,113,113,0.18)" : hovered ? "var(--g10)" : "var(--g05)"}`,
+    background: isSelected ? "color-mix(in srgb, var(--accent) 8%, transparent)" : hovered ? "var(--g03)" : "var(--g02)",
+    border: `1px solid ${isSelected ? "color-mix(in srgb, var(--accent) 45%, transparent)" : state === "expired" ? "rgba(248,113,113,0.18)" : hovered ? "var(--g10)" : "var(--g05)"}`,
     transition: "border-color .15s, background .15s",
     cursor: isDraggable ? "grab" : "default",
   };

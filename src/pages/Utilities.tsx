@@ -8,9 +8,10 @@ import { useToast } from "../components/Toast";
 import { useConfirm } from "../components/ConfirmDialog";
 import { GameIcon } from "../components/GameIcon";
 import Tooltip from "../components/ui/Tooltip";
+import { ToggleSwitch } from "./Settings";
 import {
-  SettingsIcon, SearchIcon, LockIcon, GamepadIcon, XIcon, PinIcon, CopyIcon, CheckIcon,
-  TrashIcon, LoaderIcon, RefreshIcon, ServerIcon, ClockIcon, ActivityIcon, PlayIcon,
+  SearchIcon, LockIcon, XIcon, PinIcon, CopyIcon, CheckIcon,
+  TrashIcon, LoaderIcon, RefreshIcon, PlayIcon,
 } from "../components/Icons";
 
 /* ── Types ── */
@@ -60,14 +61,6 @@ function pingColor(ping: string): string {
   if (n < 150) return "var(--amber)";
   return "var(--red)";
 }
-
-const card: React.CSSProperties = {
-  background: "var(--g01)", border: "1px solid var(--g06)", borderRadius: 16,
-};
-const sectionLabel: React.CSSProperties = {
-  display: "flex", alignItems: "center", gap: 7, fontSize: 10.5, fontWeight: 900,
-  color: "var(--t3)", letterSpacing: "0.1em", textTransform: "uppercase",
-};
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
 export default function Utilities() {
@@ -263,311 +256,208 @@ export default function Utilities() {
     try { await navigator.clipboard.writeText(selected.placeId); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* ignore */ }
   };
 
-  const tabs: { id: TabId; label: string; Icon: typeof PinIcon; items: GameItem[]; empty: string }[] = [
-    { id: "pinned", label: t("util_tab_pinned"), Icon: PinIcon, items: favorites, empty: t("util_empty_pinned") },
-    { id: "recent", label: t("util_tab_recent"), Icon: ClockIcon, items: recentGames, empty: t("util_empty_recent") },
-    { id: "history", label: t("util_tab_history"), Icon: ActivityIcon, items: historyItems, empty: t("util_empty_history") },
+  const tabs: { id: TabId; label: string; items: GameItem[]; empty: string }[] = [
+    { id: "pinned", label: t("util_tab_pinned"), items: favorites, empty: t("util_empty_pinned") },
+    { id: "recent", label: t("util_tab_recent"), items: recentGames, empty: t("util_empty_recent") },
+    { id: "history", label: t("util_tab_history"), items: historyItems, empty: t("util_empty_history") },
   ];
   const activeTab = tabs.find(x => x.id === tab)!;
   const searching = query.trim().length > 0;
   const listItems = searching ? searchResults : activeTab.items;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: "var(--bg)", overflow: "hidden" }}>
+    <div className="settings">
 
-      {/* ── HEADER ── */}
-      <div style={{ padding: "18px 24px 16px", borderBottom: "1px solid var(--g05)", display: "flex", alignItems: "center", gap: 16, flexShrink: 0, flexWrap: "wrap" }}>
-        <div style={{ width: 40, height: 40, borderRadius: 12, flexShrink: 0, background: "var(--g04)", border: "1px solid var(--g08)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <GamepadIcon size={19} color="var(--t1)" />
-        </div>
-        <div style={{ flex: 1, minWidth: 200 }}>
-          <h1 style={{ fontSize: 19, fontWeight: 900, color: "var(--t1)", letterSpacing: "-0.02em", margin: 0 }}>{t("game_browser_title")}</h1>
-          <p style={{ fontSize: 12, color: "var(--t3)", marginTop: 3 }}>{t("util_subtitle")}</p>
-        </div>
+      {/* LEFT: games */}
+      <aside className="settings-nav" style={{ width: 300, gap: 10, overflow: "hidden" }}>
+        <label className="settings-search" style={{ marginBottom: 0 }}>
+          {loadingSearch ? <LoaderIcon size={13} style={{ animation: "spin 1s linear infinite" }} /> : <SearchIcon size={13} />}
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder={t("util_search_placeholder")} aria-label={t("util_search_placeholder")} />
+          {query && (
+            <button onClick={() => setQuery("")} aria-label="Clear search" style={{ border: "none", background: "transparent", color: "var(--t3)", cursor: "pointer", display: "flex", padding: 0 }}>
+              <XIcon size={12} />
+            </button>
+          )}
+        </label>
 
-        {/* Multi-instance switch */}
-        <Tooltip content={t("util_multi_tip")} position="bottom">
-          <button
-            onClick={handleToggleMultiInstance}
-            role="switch"
-            aria-checked={multiInstanceActive}
-            style={{
-              display: "flex", alignItems: "center", gap: 12, padding: "8px 12px 8px 14px", borderRadius: 12, cursor: "pointer", fontFamily: "inherit",
-              background: multiInstanceActive ? "rgba(52,211,153,0.08)" : "var(--g02)",
-              border: `1px solid ${multiInstanceActive ? "rgba(52,211,153,0.35)" : "var(--g06)"}`,
-            }}
-          >
-            <div style={{ textAlign: "left" }}>
-              <div style={{ fontSize: 12, fontWeight: 800, color: "var(--t1)" }}>{t("multi_instance_label")}</div>
-              <div style={{ fontSize: 10.5, color: multiInstanceActive ? "var(--green)" : "var(--t3)", fontWeight: 700, marginTop: 1 }}>
-                {multiInstanceActive ? t("util_multi_on") : t("util_multi_off")}
-              </div>
-            </div>
-            <span style={{ width: 36, height: 20, borderRadius: 99, position: "relative", flexShrink: 0, background: multiInstanceActive ? "var(--green)" : "var(--g10)", transition: "background .15s" }}>
-              <span style={{ position: "absolute", top: 2, left: multiInstanceActive ? 18 : 2, width: 16, height: 16, borderRadius: "50%", background: "#fff", transition: "left .15s", boxShadow: "0 1px 3px rgba(0,0,0,0.3)" }} />
-            </span>
-          </button>
-        </Tooltip>
-
-        <Tooltip content={t("settings")} position="bottom">
-          <button onClick={() => navigate("/settings")} aria-label={t("settings")} className="sb-icon-btn" style={{ width: 38, height: 38, borderRadius: 11 }}>
-            <SettingsIcon size={15} />
-          </button>
-        </Tooltip>
-      </div>
-
-      {/* ── MAIN: list (left) + details (right) ── */}
-      <div style={{ flex: 1, padding: "18px 22px", display: "flex", gap: 18, overflow: "hidden", minHeight: 0 }}>
-
-        {/* LEFT */}
-        <div style={{ width: 330, flexShrink: 0, display: "flex", flexDirection: "column", gap: 12, minHeight: 0 }}>
-          {/* Search */}
-          <div style={{ position: "relative", flexShrink: 0 }}>
-            <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", display: "flex", pointerEvents: "none" }}>
-              {loadingSearch ? <LoaderIcon size={13} color="var(--t3)" style={{ animation: "spin 1s linear infinite" }} /> : <SearchIcon size={13} color="var(--t3)" />}
-            </span>
-            <input
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              placeholder={t("util_search_placeholder")}
-              style={{ width: "100%", height: 38, padding: "0 34px", borderRadius: 12, background: "var(--g02)", border: "1px solid var(--g06)", color: "var(--t1)", fontSize: 12.5, outline: "none" }}
-              onFocus={e => e.currentTarget.style.borderColor = "var(--g35)"}
-              onBlur={e => e.currentTarget.style.borderColor = "var(--g06)"}
-            />
-            {query && (
-              <button onClick={() => setQuery("")} aria-label="Clear search" style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", width: 24, height: 24, border: "none", background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}>
-                <XIcon size={12} color="var(--t3)" />
+        {!searching && (
+          <div role="tablist" className="segmented" style={{ flexShrink: 0 }}>
+            {tabs.map(x => (
+              <button key={x.id} role="tab" aria-selected={x.id === tab} onClick={() => switchTab(x.id)} className={x.id === tab ? "active" : undefined} style={{ flex: 1 }}>
+                {x.label} <span style={{ opacity: 0.6 }}>{x.items.length}</span>
               </button>
-            )}
-          </div>
-
-          {/* Tabs */}
-          {!searching && (
-            <div role="tablist" style={{ display: "flex", gap: 4, padding: 4, borderRadius: 12, background: "var(--g02)", border: "1px solid var(--g05)", flexShrink: 0 }}>
-              {tabs.map(x => {
-                const active = x.id === tab;
-                return (
-                  <button
-                    key={x.id}
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => switchTab(x.id)}
-                    style={{
-                      flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, height: 32, borderRadius: 9, border: "none", cursor: "pointer", fontFamily: "inherit",
-                      background: active ? "var(--g08)" : "transparent", color: active ? "var(--t1)" : "var(--t3)",
-                      fontSize: 12, fontWeight: active ? 800 : 700, boxShadow: active ? "0 2px 8px rgba(0,0,0,0.25)" : "none",
-                    }}
-                  >
-                    <x.Icon size={12} color={active && x.id === "pinned" ? "#FBBF24" : "currentColor"} fill={active && x.id === "pinned" ? "#FBBF24" : "none"} />
-                    {x.label}
-                    <span style={{ fontSize: 10, opacity: 0.6 }}>{x.items.length}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          {searching && (
-            <div style={{ ...sectionLabel, flexShrink: 0, padding: "2px 4px" }}>
-              <SearchIcon size={11} /> {t("util_search_results")} {!loadingSearch && <span style={{ opacity: 0.6 }}>· {searchResults.length}</span>}
-            </div>
-          )}
-
-          {/* List */}
-          <div className="scroll" style={{ ...card, flex: 1, minHeight: 0, overflowY: "auto", padding: 6 }}>
-            {searching && loadingSearch && searchResults.length === 0 ? (
-              <EmptyState icon={<LoaderIcon size={16} style={{ animation: "spin 1s linear infinite" }} />} text={t("util_searching")} />
-            ) : searching && searchError ? (
-              <EmptyState icon={<SearchIcon size={16} />} text={searchError} />
-            ) : listItems.length === 0 ? (
-              <EmptyState icon={<activeTab.Icon size={16} />} text={activeTab.empty} />
-            ) : listItems.map(g => (
-              <GameRow
-                key={g.placeId}
-                game={g}
-                thumb={thumbnails[g.placeId]}
-                selected={selected?.placeId === g.placeId}
-                pinned={isSaved(g.placeId)}
-                onSelect={() => setSelected(g)}
-                onRemove={!searching && tab === "history" ? () => void handleRemoveHistory(g.placeId, g.name) : undefined}
-                removeLabel={t("remove_game")}
-              />
             ))}
           </div>
+        )}
+        {searching && (
+          <div className="row-desc" style={{ marginTop: 0 }}>{t("util_search_results")} {!loadingSearch && <>· {searchResults.length}</>}</div>
+        )}
+
+        <div className="scroll" style={{ minHeight: 0 }}>
+          {searching && loadingSearch && searchResults.length === 0 ? (
+            <EmptyState text={t("util_searching")} />
+          ) : searching && searchError ? (
+            <EmptyState text={searchError} />
+          ) : listItems.length === 0 ? (
+            <EmptyState text={activeTab.empty} />
+          ) : listItems.map(g => (
+            <GameRow
+              key={g.placeId}
+              game={g}
+              thumb={thumbnails[g.placeId]}
+              selected={selected?.placeId === g.placeId}
+              pinned={isSaved(g.placeId)}
+              onSelect={() => setSelected(g)}
+              onRemove={!searching && tab === "history" ? () => void handleRemoveHistory(g.placeId, g.name) : undefined}
+              removeLabel={t("remove_game")}
+            />
+          ))}
+        </div>
+      </aside>
+
+      {/* RIGHT: details */}
+      <div className="scroll settings-body">
+        <div className="settings-head">
+          <div>
+            <h1>{t("utilities")}</h1>
+            <p>{t("util_subtitle")}</p>
+          </div>
         </div>
 
-        {/* RIGHT — details */}
-        <div style={{ ...card, flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
-          {!selected ? (
-            <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, textAlign: "center", padding: 28 }}>
-              <div style={{ width: 56, height: 56, borderRadius: 16, background: "var(--g03)", border: "1px solid var(--g06)", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <GamepadIcon size={24} color="var(--t3)" />
-              </div>
-              <div>
-                <div style={{ fontSize: 15, fontWeight: 900, color: "var(--t1)", marginBottom: 6 }}>{t("util_pick_title")}</div>
-                <div style={{ fontSize: 12, color: "var(--t3)", maxWidth: 320, lineHeight: 1.6 }}>{t("util_pick_body")}</div>
-              </div>
+        <div className="settings-group">
+          <div className="setting-row" title={t("util_multi_tip")}>
+            <div>
+              <div className="row-title">{t("multi_instance_label")}</div>
+              <div className="row-desc">{multiInstanceActive ? t("util_multi_on") : t("util_multi_off")}</div>
             </div>
-          ) : (
-            <>
-              {/* Banner */}
-              <div style={{ position: "relative", height: 150, flexShrink: 0, background: "var(--g03)", overflow: "hidden" }}>
-                <GameIcon placeId={selected.placeId} urls={[thumbnails[selected.placeId], selected.iconUrl]} placeholderSize={30} style={{ filter: "blur(18px) brightness(0.45)", transform: "scale(1.2)" }} />
-                <div style={{ position: "absolute", inset: 0, background: "linear-gradient(transparent 20%, var(--g01))" }} />
-                <div style={{ position: "absolute", left: 20, right: 20, bottom: 16, display: "flex", alignItems: "flex-end", gap: 14 }}>
-                  <div style={{ width: 76, height: 76, borderRadius: 16, overflow: "hidden", flexShrink: 0, border: "2px solid rgba(255,255,255,0.18)", boxShadow: "0 8px 24px rgba(0,0,0,0.45)" }}>
-                    <GameIcon placeId={selected.placeId} urls={[thumbnails[selected.placeId], selected.iconUrl]} placeholderSize={24} />
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0, paddingBottom: 2 }}>
-                    <div style={{ fontSize: 19, fontWeight: 900, color: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", letterSpacing: "-0.3px" }}>{selected.name}</div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
-                      <span style={{ fontSize: 11.5, color: "rgba(255,255,255,0.7)" }}>{selected.creator}</span>
-                      <button onClick={() => void copyPlaceId()} title={t("util_copy_place")} style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "2px 8px", borderRadius: 6, border: "1px solid rgba(255,255,255,0.18)", background: "rgba(0,0,0,0.35)", color: copied ? "var(--green)" : "rgba(255,255,255,0.8)", fontSize: 10.5, fontFamily: "monospace", cursor: "pointer" }}>
-                        {copied ? <CheckIcon size={10} /> : <CopyIcon size={10} />} {selected.placeId}
-                      </button>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => toggleSaved(selected)}
-                    style={{
-                      flexShrink: 0, height: 36, padding: "0 14px", borderRadius: 10, cursor: "pointer", fontFamily: "inherit",
-                      display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 800,
-                      background: isSaved(selected.placeId) ? "rgba(251,191,36,0.95)" : "rgba(0,0,0,0.45)",
-                      color: isSaved(selected.placeId) ? "#000" : "#fff",
-                      border: `1px solid ${isSaved(selected.placeId) ? "rgba(251,191,36,0.6)" : "rgba(255,255,255,0.2)"}`,
-                    }}
-                  >
-                    <PinIcon size={13} fill={isSaved(selected.placeId) ? "#000" : "none"} color={isSaved(selected.placeId) ? "#000" : "#fff"} />
+            <ToggleSwitch value={multiInstanceActive} onChange={() => void handleToggleMultiInstance()} />
+          </div>
+        </div>
+
+        {!selected ? (
+          <section>
+            <h2 style={{ marginBottom: 4 }}>{t("util_pick_title")}</h2>
+            <div className="row-desc">{t("util_pick_body")}</div>
+          </section>
+        ) : (
+          <>
+            {/* The chosen game and its main action */}
+            <div className="settings-group">
+              <div className="setting-row" style={{ flexWrap: "wrap" }}>
+                <div style={{ width: 64, height: 64, borderRadius: 12, overflow: "hidden", flexShrink: 0 }}>
+                  <GameIcon placeId={selected.placeId} urls={[thumbnails[selected.placeId], selected.iconUrl]} placeholderSize={22} />
+                </div>
+                <div style={{ flex: "1 1 160px", minWidth: 0 }}>
+                  <div style={{ fontSize: 17, fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{selected.name}</div>
+                  <div className="row-desc">{selected.creator}</div>
+                </div>
+                <div className="row-actions" style={{ flexWrap: "wrap" }}>
+                  <button onClick={() => void copyPlaceId()} title={t("util_copy_place")} className="btn btn-ghost" style={{ fontFamily: "monospace", color: copied ? "var(--green)" : undefined }}>
+                    {copied ? <CheckIcon size={11} /> : <CopyIcon size={11} />} {selected.placeId}
+                  </button>
+                  <button onClick={() => toggleSaved(selected)} className="btn btn-ghost">
+                    <PinIcon size={12} fill={isSaved(selected.placeId) ? "#FBBF24" : "none"} color={isSaved(selected.placeId) ? "#FBBF24" : "currentColor"} />
                     {isSaved(selected.placeId) ? t("hubp_pinned_btn") : t("util_pin")}
                   </button>
                 </div>
               </div>
+              <div className="setting-row">
+                <div className="row-desc" style={{ marginTop: 0, minWidth: 0 }}>
+                  {selectedJobId
+                    ? <>{t("util_joining")} <span style={{ fontFamily: "monospace", color: "var(--t1)" }}>{selectedJobId.slice(0, 12)}…</span></>
+                    : t("util_new_server")}
+                </div>
+                <button onClick={() => void handleLaunch()} className="btn btn-primary" style={{ flexShrink: 0 }}>
+                  <PlayIcon size={12} /> {t("hubp_play_on_home")}
+                </button>
+              </div>
+            </div>
 
-              <div className="scroll" style={{ flex: 1, overflowY: "auto", padding: "16px 20px", display: "flex", flexDirection: "column", gap: 16, minHeight: 0 }}>
-
-                {/* Private server */}
-                <div style={{ padding: "12px 14px", borderRadius: 12, background: "var(--g02)", border: `1px solid ${selected.privateServer ? "rgba(251,191,36,0.3)" : "var(--g05)"}` }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-                    <div style={sectionLabel}>
-                      <LockIcon size={11} color={selected.privateServer ? "var(--amber)" : "var(--t3)"} /> {t("util_private_server")}
-                    </div>
-                    {!psEditing && (
-                      <button onClick={() => { setPsEditing(true); setPsInput(selected.privateServer || ""); }} style={{ background: "none", border: "none", color: "var(--t2)", fontSize: 11.5, fontWeight: 800, cursor: "pointer", fontFamily: "inherit" }}>
-                        {selected.privateServer ? t("util_edit") : t("util_add")}
-                      </button>
-                    )}
-                  </div>
+            <section>
+              <h2>{t("util_private_server")}</h2>
+              <div className="settings-group">
+                <div className="setting-row">
                   {psEditing ? (
-                    <div style={{ display: "flex", gap: 8 }}>
+                    <>
                       <input
                         autoFocus
-                        className="field glass-input"
+                        className="field"
                         value={psInput}
                         onChange={e => setPsInput(e.target.value)}
                         onKeyDown={e => { if (e.key === "Enter") void handleSavePrivateServer(); if (e.key === "Escape") setPsEditing(false); }}
                         placeholder="https://www.roblox.com/share?code=...&type=Server"
-                        style={{ flex: 1, padding: "8px 12px", fontSize: 11.5 }}
+                        style={{ flex: 1 }}
                       />
-                      <SmallBtn label={t("cancel")} onClick={() => setPsEditing(false)} />
-                      <SmallBtn label={t("save_settings")} onClick={() => void handleSavePrivateServer()} primary />
-                    </div>
+                      <button onClick={() => setPsEditing(false)} className="btn btn-ghost">{t("cancel")}</button>
+                      <button onClick={() => void handleSavePrivateServer()} className="btn btn-primary">{t("save_settings")}</button>
+                    </>
                   ) : (
-                    <div style={{ fontSize: 11.5, color: selected.privateServer ? "var(--t2)" : "var(--t3)", fontFamily: selected.privateServer ? "monospace" : undefined, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {selected.privateServer || t("private_server_clear_desc")}
-                    </div>
-                  )}
-                </div>
-
-                {/* Live servers */}
-                <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
-                    <div style={{ ...sectionLabel, flex: 1 }}>
-                      <ServerIcon size={11} /> {t("util_live_servers")} {servers.length > 0 && <span style={{ color: "var(--amber)" }}>· {servers.length}</span>}
-                    </div>
-                    <div style={{ display: "flex", padding: 3, borderRadius: 9, background: "var(--g02)", border: "1px solid var(--g05)" }}>
-                      {(["players", "ping"] as ServerSort[]).map(s => (
-                        <button key={s} onClick={() => setServerSort(s)} style={{ padding: "3px 9px", borderRadius: 7, border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 10.5, fontWeight: 800, background: serverSort === s ? "var(--g08)" : "transparent", color: serverSort === s ? "var(--t1)" : "var(--t3)" }}>
-                          {s === "players" ? t("util_sort_players") : t("util_sort_ping")}
-                        </button>
-                      ))}
-                    </div>
-                    <Tooltip content={t("util_refresh")} position="top">
-                      <button onClick={() => setServerRefreshTick(n => n + 1)} aria-label={t("util_refresh")} className="sb-icon-btn" style={{ width: 28, height: 28 }}>
-                        <RefreshIcon size={12} style={{ animation: loadingServers ? "spin 1s linear infinite" : "none" }} />
+                    <>
+                      <div className="row-desc" style={{ marginTop: 0, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: selected.privateServer ? "monospace" : undefined }}>
+                        {selected.privateServer || t("private_server_clear_desc")}
+                      </div>
+                      <button onClick={() => { setPsEditing(true); setPsInput(selected.privateServer || ""); }} className="btn btn-ghost" style={{ flexShrink: 0 }}>
+                        {selected.privateServer ? t("util_edit") : t("util_add")}
                       </button>
-                    </Tooltip>
-                  </div>
-
-                  {loadingServers ? (
-                    <EmptyState icon={<LoaderIcon size={16} style={{ animation: "spin 1s linear infinite" }} />} text={t("util_scanning")} />
-                  ) : serverError ? (
-                    <EmptyState icon={<ActivityIcon size={16} color="var(--t3)" />} text={serverError} />
-                  ) : (
-                    <div role="radiogroup" aria-label={t("util_live_servers")} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                      {sortedServers.map(srv => {
-                        const on = selectedJobId === srv.job_id;
-                        const max = srv.max_players || 1;
-                        const fill = Math.min(100, Math.round((srv.active_players / max) * 100));
-                        const pc = pingColor(srv.ping);
-                        return (
-                          <div
-                            key={srv.job_id}
-                            role="radio"
-                            aria-checked={on}
-                            tabIndex={0}
-                            onClick={() => setSelectedJobId(on ? null : srv.job_id)}
-                            onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedJobId(on ? null : srv.job_id); } }}
-                            style={{
-                              display: "flex", alignItems: "center", gap: 12, padding: "10px 12px", borderRadius: 11, cursor: "pointer", outline: "none",
-                              background: on ? "var(--g05)" : "var(--g02)", border: `1px solid ${on ? "var(--amber)" : "var(--g05)"}`,
-                            }}
-                          >
-                            <span style={{ width: 16, height: 16, borderRadius: "50%", flexShrink: 0, border: `2px solid ${on ? "var(--amber)" : "var(--g15)"}`, background: on ? "var(--amber)" : "transparent", boxShadow: on ? "inset 0 0 0 3px var(--g02)" : "none" }} />
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: 11.5 }}>
-                                <span style={{ fontWeight: 800, color: "var(--t1)" }}>{srv.playing} {t("util_players")}</span>
-                                <span style={{ fontFamily: "monospace", fontSize: 10, color: "var(--t3)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{srv.job_id.slice(0, 13)}…</span>
-                              </div>
-                              <div style={{ height: 4, borderRadius: 99, background: "var(--g06)", overflow: "hidden", marginTop: 6 }}>
-                                <div style={{ width: `${fill}%`, height: "100%", borderRadius: 99, background: fill > 90 ? "var(--red)" : fill > 60 ? "var(--amber)" : "var(--green)" }} />
-                              </div>
-                            </div>
-                            <div style={{ textAlign: "right", flexShrink: 0, width: 62 }}>
-                              <div style={{ fontSize: 11.5, fontWeight: 800, color: pc, display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 5 }}>
-                                <span style={{ width: 6, height: 6, borderRadius: "50%", background: pc }} />{srv.ping}ms
-                              </div>
-                              <div style={{ fontSize: 10, color: "var(--t3)", marginTop: 2 }}>{srv.fps} fps</div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    </>
                   )}
                 </div>
               </div>
+            </section>
 
-              {/* Launch bar */}
-              <div style={{ padding: "14px 20px", borderTop: "1px solid var(--g05)", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, background: "var(--g02)" }}>
-                <div style={{ fontSize: 11.5, color: "var(--t2)", minWidth: 0 }}>
-                  {selectedJobId
-                    ? <>{t("util_joining")} <span style={{ color: "var(--amber)", fontFamily: "monospace" }}>{selectedJobId.slice(0, 12)}…</span></>
-                    : t("util_new_server")}
+            <section>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+                <h2 style={{ flex: 1, margin: 0 }}>
+                  {t("util_live_servers")} {servers.length > 0 && <span style={{ color: "var(--t3)" }}>· {servers.length}</span>}
+                </h2>
+                <div className="segmented">
+                  {(["players", "ping"] as ServerSort[]).map(sort => (
+                    <button key={sort} onClick={() => setServerSort(sort)} className={serverSort === sort ? "active" : undefined}>
+                      {sort === "players" ? t("util_sort_players") : t("util_sort_ping")}
+                    </button>
+                  ))}
                 </div>
-                <button
-                  onClick={() => void handleLaunch()}
-                  style={{
-                    display: "flex", alignItems: "center", gap: 8, flexShrink: 0,
-                    height: 40, padding: "0 22px", borderRadius: 11, border: "none", fontFamily: "inherit",
-                    background: "var(--accent)", color: "#0a0a0a", fontSize: 13, fontWeight: 900, cursor: "pointer",
-                    boxShadow: "0 4px 16px var(--g25)",
-                  }}
-                >
-                  <PlayIcon size={13} color="#0a0a0a" />
-                  {t("hubp_play_on_home")}
-                </button>
+                <Tooltip content={t("util_refresh")} position="top">
+                  <button onClick={() => setServerRefreshTick(n => n + 1)} aria-label={t("util_refresh")} className="topbar-icon">
+                    <RefreshIcon size={13} style={{ animation: loadingServers ? "spin 1s linear infinite" : "none" }} />
+                  </button>
+                </Tooltip>
               </div>
-            </>
-          )}
-        </div>
+
+              {loadingServers ? (
+                <EmptyState text={t("util_scanning")} />
+              ) : serverError ? (
+                <EmptyState text={serverError} />
+              ) : (
+                <div role="radiogroup" aria-label={t("util_live_servers")} className="settings-group">
+                  {sortedServers.map(srv => {
+                    const on = selectedJobId === srv.job_id;
+                    const fill = Math.min(100, Math.round((srv.active_players / (srv.max_players || 1)) * 100));
+                    const pc = pingColor(srv.ping);
+                    return (
+                      <button type="button" key={srv.job_id} role="radio" aria-checked={on} onClick={() => setSelectedJobId(on ? null : srv.job_id)} className="setting-row row-button">
+                        <span className={`row-radio${on ? " on" : ""}`} />
+                        <span style={{ flex: 1, minWidth: 0 }}>
+                          <span style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                            <span className="row-title">{srv.playing} {t("util_players")}</span>
+                            <span style={{ fontFamily: "monospace", fontSize: 10.5, color: "var(--t3)" }}>{srv.job_id.slice(0, 13)}…</span>
+                          </span>
+                          <span style={{ display: "block", height: 4, borderRadius: 99, background: "var(--g08)", overflow: "hidden", marginTop: 7 }}>
+                            <span style={{ display: "block", width: `${fill}%`, height: "100%", background: fill > 90 ? "var(--red)" : fill > 60 ? "var(--amber)" : "var(--green)" }} />
+                          </span>
+                        </span>
+                        <span style={{ textAlign: "right", flexShrink: 0, width: 62 }}>
+                          <span style={{ display: "block", fontSize: 11.5, fontWeight: 800, color: pc }}>{srv.ping}ms</span>
+                          <span className="row-desc" style={{ display: "block", marginTop: 2 }}>{srv.fps} fps</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </>
+        )}
       </div>
     </div>
   );
@@ -588,12 +478,11 @@ function GameRow({ game, thumb, selected, pinned, onSelect, onRemove, removeLabe
       onMouseEnter={() => setHov(true)}
       onMouseLeave={() => setHov(false)}
       style={{
-        display: "flex", alignItems: "center", gap: 11, padding: "8px 9px", borderRadius: 11, cursor: "pointer", outline: "none",
-        background: selected ? "var(--g06)" : hov ? "var(--g03)" : "transparent",
-        border: `1px solid ${selected ? "var(--g10)" : "transparent"}`,
+        display: "flex", alignItems: "center", gap: 11, padding: "8px 9px", borderRadius: 10, cursor: "pointer",
+        background: selected ? "var(--surface-2)" : hov ? "var(--g05)" : "transparent",
       }}
     >
-      <div style={{ width: 42, height: 42, borderRadius: 10, overflow: "hidden", flexShrink: 0, border: "1px solid var(--g06)" }}>
+      <div style={{ width: 42, height: 42, borderRadius: 10, overflow: "hidden", flexShrink: 0 }}>
         <GameIcon placeId={game.placeId} urls={[thumb, game.iconUrl]} placeholderSize={16} />
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -618,26 +507,6 @@ function GameRow({ game, thumb, selected, pinned, onSelect, onRemove, removeLabe
   );
 }
 
-function EmptyState({ icon, text }: { icon: React.ReactNode; text: string }) {
-  return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10, padding: "36px 18px", textAlign: "center", color: "var(--t3)" }}>
-      <div style={{ width: 40, height: 40, borderRadius: 12, background: "var(--g03)", border: "1px solid var(--g06)", display: "flex", alignItems: "center", justifyContent: "center" }}>{icon}</div>
-      <div style={{ fontSize: 12, lineHeight: 1.5, maxWidth: 260, overflowWrap: "anywhere" }}>{text}</div>
-    </div>
-  );
-}
-
-function SmallBtn({ label, onClick, primary }: { label: string; onClick: () => void; primary?: boolean }) {
-  return (
-    <button
-      onClick={onClick}
-      style={{
-        padding: "0 14px", height: 34, borderRadius: 9, fontSize: 11.5, fontWeight: 800, cursor: "pointer", fontFamily: "inherit",
-        border: primary ? "none" : "1px solid var(--g08)",
-        background: primary ? "var(--accent)" : "var(--g03)", color: primary ? "#0a0a0a" : "var(--t2)",
-      }}
-    >
-      {label}
-    </button>
-  );
+function EmptyState({ text }: { text: string }) {
+  return <div style={{ padding: "20px 8px", textAlign: "center", color: "var(--t3)", fontSize: 12, lineHeight: 1.5, overflowWrap: "anywhere" }}>{text}</div>;
 }

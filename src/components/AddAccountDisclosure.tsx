@@ -43,12 +43,12 @@ export function AddAccountDisclosure({
         className={disabled ? "btn" : "btn glow-btn halloween-primary"}
         style={{
           borderRadius: 8, padding: "7px 14px", fontSize: 11, fontWeight: 800,
-          background: disabled ? "var(--g06)" : "#FFFFFF", color: disabled ? "var(--t3)" : "#07080a",
+          background: disabled ? "var(--g06)" : "#FFFFFF", color: disabled ? "var(--t3)" : "#000000",
           border: disabled ? "1px solid var(--g08)" : "none",
           display: "flex", alignItems: "center", gap: 5, cursor: disabled ? "not-allowed" : "pointer",
         }}
       >
-        <PlusIcon size={11} color={disabled ? "var(--t3)" : "#07080a"} /> {label}
+        <PlusIcon size={11} color={disabled ? "var(--t3)" : "#000000"} /> {label}
       </button>
 
       <AnimatePresence>

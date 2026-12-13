@@ -3,11 +3,9 @@ import { applyRestoredPreferences } from "./lib/cloudRestorePreferences";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { BrowserRouter, Navigate, Routes, Route, useLocation } from "react-router-dom";
-import TitleBar     from "./components/TitleBar";
-import Sidebar      from "./components/Sidebar";
+import TopBar       from "./components/TopBar";
 import Home         from "./pages/Home";
 import Accounts     from "./pages/Accounts";
-const Hub = lazy(() => import("./pages/Hub"));
 const AccountGenerator = lazy(() => import("./pages/AccountGenerator"));
 const Utilities = lazy(() => import("./pages/Utilities"));
 const Settings = lazy(() => import("./pages/Settings"));
@@ -16,6 +14,7 @@ const Bootstrapper = lazy(() => import("./pages/Bootstrapper"));
 const ThemePage = lazy(() => import("./pages/Theme"));
 const Premium = lazy(() => import("./pages/Premium"));
 import PremiumAutoBackup from "./components/PremiumAutoBackup";
+const Performance = lazy(() => import("./pages/Performance"));
 const Changelog = lazy(() => import("./pages/Changelog"));
 import LaunchProgress from "./pages/LaunchProgress";
 import Onboarding    from "./pages/Onboarding";
@@ -32,7 +31,7 @@ const PAGE_LABELS: Record<string, string> = {
   "/":             "On Home",
   "/accounts":     "Managing Accounts",
   "/windows":      "Arranging Windows",
-  "/hub":          "Using Hub",
+  "/performance":  "Tuning Performance",
   "/utilities":    "Using Utilities",
   "/bootstrapper": "Using Bootstrapper",
   "/theme":        "Customizing Themes",
@@ -63,16 +62,15 @@ function AppContent() {
   return (
     <div className="app">
       <PremiumAutoBackup />
-      <TitleBar />
+      <TopBar />
       <div className="app-body">
-        <Sidebar />
         <main className="main">
           <Suspense fallback={<p role="status" style={{ padding: 28, color: "var(--t2)" }}>Loading page…</p>}>
           <Routes>
             <Route path="/"             element={<Home />} />
             <Route path="/accounts"     element={<Accounts />} />
             <Route path="/windows"      element={<WindowsPage />} />
-            <Route path="/hub"          element={<Hub />} />
+            <Route path="/performance"  element={<Performance />} />
             <Route path="/utilities"    element={<Utilities />} />
             <Route path="/bootstrapper" element={<Bootstrapper />} />
             <Route path="/premium" element={<Premium />} />
@@ -136,7 +134,7 @@ function AppInner() {
   }, []);
 
   useEffect(()=>{let running=false;const timer=setInterval(async()=>{if(running)return;running=true;try{const r=await invoke<{erased:boolean}>("premium_refund_check");if(r.erased){setReady(false);localStorage.clear();sessionStorage.clear();await invoke("premium_refund_ack");await invoke("premium_restart");}}catch(e){setRefundCleanupError(String(e));}finally{running=false;}},60000);return()=>clearInterval(timer);},[]);
-  // Presence heartbeat — powers the "online now" count shown in the sidebar
+  // Presence heartbeat — powers the "online now" count shown in the top bar
   useEffect(() => {
     invoke("send_heartbeat").catch(() => {});
     const id = setInterval(() => invoke("send_heartbeat").catch(() => {}), 30000);
@@ -154,7 +152,7 @@ function AppInner() {
   if (!ready) {
     return (
       <div style={{
-        position: "fixed", inset: 0, background: "#07080a",
+        position: "fixed", inset: 0, background: "#000000",
         display: "flex", alignItems: "center", justifyContent: "center",
       }}>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}>

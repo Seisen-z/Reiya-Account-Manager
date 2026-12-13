@@ -20,8 +20,8 @@ export const TopGamesByPlaytimeSection: FC<{
     <div style={first ? undefined : { marginTop: 24, borderTop: "1px solid var(--g05)", paddingTop: 24 }}>
       <div className="glass-container" style={{ padding: 16 }}>
         <SectionHeader
-          dotColor="#818cf8"
-          dotShadow="0 0 6px rgba(129,140,248,0.5)"
+          dotColor="var(--accent)"
+          dotShadow="0 0 6px color-mix(in srgb, var(--accent) 50%, transparent)"
           title={t("top_games")}
           style={{ marginBottom: 12 }}
           trailing={<span style={{ fontSize: 10, color: "var(--t3)", fontWeight: 600 }}>{t("by_total_playtime_lbl")}</span>}
@@ -48,7 +48,7 @@ export const TopGamesByPlaytimeSection: FC<{
                     <span style={{ fontSize: 10, fontWeight: 800, color: "var(--t2)", flexShrink: 0 }}>{timeStr}</span>
                   </div>
                   <div style={{ height: 4, borderRadius: 99, background: "var(--g05)", overflow: "hidden" }}>
-                    <div style={{ height: "100%", width: `${pct}%`, borderRadius: 99, background: i === 0 ? "linear-gradient(90deg, #818cf8, #a78bfa)" : "var(--g18)", transition: "width 0.6s ease" }} />
+                    <div style={{ height: "100%", width: `${pct}%`, borderRadius: 99, background: i === 0 ? "linear-gradient(90deg, var(--accent), var(--accent))" : "var(--g18)", transition: "width 0.6s ease" }} />
                   </div>
                   <span style={{ fontSize: 9, color: "var(--t3)", marginTop: 2, display: "block" }}>{g.sessions} {g.sessions === 1 ? t("session") : t("sessions_plural")}</span>
                 </div>

@@ -1,26 +1,22 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { Children, isValidElement, useState, useEffect, useRef, useCallback, type ReactElement } from "react";
 import { UpdateSettings } from "../components/UpdateWatcher";
 import { invoke } from "@tauri-apps/api/core";
-import { useNavigate } from "react-router-dom";
 import { useLanguage } from "../context/LanguageContext";
 import {
-  ChevronLeftIcon, CheckIcon, LoaderIcon,
-  SlidersIcon, ZapIcon, ClockIcon, LayoutIcon,
-  GamepadIcon, KeyIcon, ActivityIcon, WatchIcon,
-  BellIcon, MessageSquareIcon, ServerIcon, ShieldIcon,
-  SettingsIcon, DatabaseIcon, TerminalIcon,
+  CheckIcon, LoaderIcon, SearchIcon, GamepadIcon, WatchIcon,
+  BellIcon, ShieldIcon, SettingsIcon, TerminalIcon,
 } from "../components/Icons";
 
 const TABS = [
-  { id: "app",       label: "app_tab",        Icon: SettingsIcon,  accent: "#A78BFA",
+  { id: "app",       label: "app_tab",        Icon: SettingsIcon, 
     desc: "app_tab_desc" },
-  { id: "client",    label: "client_tab",     Icon: GamepadIcon,   accent: "#60A5FA",
+  { id: "client",    label: "client_tab",     Icon: GamepadIcon,  
     desc: "client_tab_desc" },
-  { id: "watchdog",  label: "watchdog_tab",   Icon: WatchIcon,     accent: "#34D399",
+  { id: "watchdog",  label: "watchdog_tab",   Icon: WatchIcon,    
     desc: "watchdog_tab_desc" },
-  { id: "alerts",    label: "alerts_tab",     Icon: BellIcon,      accent: "#FBBF24",
+  { id: "alerts",    label: "alerts_tab",     Icon: BellIcon,     
     desc: "alerts_tab_desc" },
-  { id: "developer", label: "developer_tab",  Icon: TerminalIcon,  accent: "#F87171",
+  { id: "developer", label: "developer_tab",  Icon: TerminalIcon, 
     desc: "developer_tab_desc" },
 ] as const;
 
@@ -28,7 +24,7 @@ type TabId = typeof TABS[number]["id"];
 
 const APP_SECTIONS = [
   {
-    id: "app-options", Icon: SlidersIcon, title: "app_options", accent: "#A78BFA",
+    id: "app-options", title: "app_options",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("check_for_updates")} desc={t("check_for_updates_desc")}><ToggleSwitch value={s.CheckForUpdates} onChange={v => u("CheckForUpdates", v)} /></SettingRow>
       <SettingRow label={t("run_on_startup")} desc={t("run_on_startup_desc")}><ToggleSwitch value={s.RunOnStartup} onChange={v => u("RunOnStartup", v)} /></SettingRow>
@@ -37,7 +33,7 @@ const APP_SECTIONS = [
     </>),
   },
   {
-    id: "optimization", Icon: ZapIcon, title: "client_opt", accent: "#34D399",
+    id: "optimization", title: "client_opt",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("unlock_fps")} desc={t("unlock_fps_desc")}><ToggleSwitch value={s.UnlockFps} onChange={v => u("UnlockFps", v)} /></SettingRow>
       <SettingRow label={t("custom_client_settings")} desc={t("custom_client_settings_desc")}><ToggleSwitch value={s.UseCustomSettings} onChange={v => u("UseCustomSettings", v)} /></SettingRow>
@@ -45,13 +41,13 @@ const APP_SECTIONS = [
     </>),
   },
   {
-    id: "limits", Icon: ClockIcon, title: "limits_delays", accent: "#FBBF24",
+    id: "limits", title: "limits_delays",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("daily_play_goal")} desc={t("daily_play_goal_desc")}><NumberInput value={s.DailyPlayGoalMinutes} onChange={v => u("DailyPlayGoalMinutes", v)} /></SettingRow>
     </>),
   },
   {
-    id: "ui", Icon: LayoutIcon, title: "ui_pref", accent: "#60A5FA",
+    id: "ui", title: "ui_pref",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("lang_label")} desc={t("lang_label_desc")}>
         <SelectInput value={s.Language ?? "en"} onChange={v => u("Language", v)} options={LANGUAGES} />
@@ -65,7 +61,7 @@ const APP_SECTIONS = [
 
 const CLIENT_SECTIONS = [
   {
-    id: "mutex", Icon: GamepadIcon, title: "mutex_multi", accent: "#60A5FA",
+    id: "mutex", title: "mutex_multi",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("enable_multi_instance")} desc={t("enable_multi_instance_desc")}><ToggleSwitch value={s.MultiRoblox} onChange={v => u("MultiRoblox", v)} /></SettingRow>
       <SettingRow label={t("use_bootstrapper_launch")} desc={t("use_bootstrapper_launch_desc")}><ToggleSwitch value={s.UseBootstrapperLaunch} onChange={v => u("UseBootstrapperLaunch", v)} /></SettingRow>
@@ -73,7 +69,7 @@ const CLIENT_SECTIONS = [
     </>),
   },
   {
-    id: "credentials", Icon: KeyIcon, title: "credentials_opt", accent: "#34D399",
+    id: "credentials", title: "credentials_opt",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("save_account_passwords")} desc={t("save_account_passwords_desc")}><ToggleSwitch value={s.SavePasswords} onChange={v => u("SavePasswords", v)} /></SettingRow>
       <SettingRow label={t("clipboard_cookie_detection")} desc={t("clipboard_cookie_detection_desc")}><ToggleSwitch value={s.ClipboardCookieDetect} onChange={v => u("ClipboardCookieDetect", v)} /></SettingRow>
@@ -81,7 +77,7 @@ const CLIENT_SECTIONS = [
     </>),
   },
   {
-    id: "health", Icon: ActivityIcon, title: "health_monitoring", accent: "#F87171",
+    id: "health", title: "health_monitoring",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("cookie_health_monitor")} desc={t("cookie_health_monitor_desc")}><ToggleSwitch value={s.CookieHealthMonitorEnabled} onChange={v => u("CookieHealthMonitorEnabled", v)} /></SettingRow>
       <SettingRow label={t("cookie_check_interval")} desc={t("cookie_check_interval_desc")}><NumberInput value={s.CookieHealthIntervalMinutes} onChange={v => u("CookieHealthIntervalMinutes", v)} /></SettingRow>
@@ -92,7 +88,7 @@ const CLIENT_SECTIONS = [
 
 const WATCHDOG_SECTIONS = [
   {
-    id: "rejoin", Icon: WatchIcon, title: "rejoin_watchdog", accent: "#34D399",
+    id: "rejoin", title: "rejoin_watchdog",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("enable_auto_rejoin")} desc={t("enable_auto_rejoin_desc")}><ToggleSwitch value={s.AutoRejoinEnabled} onChange={v => u("AutoRejoinEnabled", v)} /></SettingRow>
       <SettingRow label={t("rejoin_delay_sec")} desc={t("rejoin_delay_sec_desc")}><NumberInput value={s.AutoRejoinDelaySeconds} onChange={v => u("AutoRejoinDelaySeconds", v)} /></SettingRow>
@@ -100,7 +96,7 @@ const WATCHDOG_SECTIONS = [
     </>),
   },
   {
-    id: "history", Icon: DatabaseIcon, title: "session_history", accent: "#60A5FA",
+    id: "history", title: "session_history",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("record_session_activity")} desc={t("record_session_activity_desc")}><ToggleSwitch value={s.SessionHistoryEnabled} onChange={v => u("SessionHistoryEnabled", v)} /></SettingRow>
       <SettingRow label={t("max_history_records")} desc={t("max_history_records_desc")}><NumberInput value={s.SessionHistoryMaxRecords} onChange={v => u("SessionHistoryMaxRecords", v)} /></SettingRow>
@@ -110,7 +106,7 @@ const WATCHDOG_SECTIONS = [
 
 const ALERTS_SECTIONS = [
   {
-    id: "notifications", Icon: BellIcon, title: "alerts_notifications", accent: "#FBBF24",
+    id: "notifications", title: "alerts_notifications",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("toast_notifications")} desc={t("toast_notifications_desc")}><ToggleSwitch value={s.ToastNotificationsEnabled} onChange={v => u("ToastNotificationsEnabled", v)} /></SettingRow>
       <SettingRow label={t("audio_alert_sounds")} desc={t("audio_alert_sounds_desc")}><ToggleSwitch value={s.SoundAlertsEnabled} onChange={v => u("SoundAlertsEnabled", v)} /></SettingRow>
@@ -119,7 +115,7 @@ const ALERTS_SECTIONS = [
     </>),
   },
   {
-    id: "discord", Icon: MessageSquareIcon, title: "discord_webhook", accent: "#818CF8",
+    id: "discord", title: "discord_webhook",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("discord_activity")} desc={t("discord_activity_desc")}><ToggleSwitch value={s.DiscordRpcEnabled} onChange={v => u("DiscordRpcEnabled", v)} /></SettingRow>
       <SettingRow label={t("webhook_url")} desc={t("webhook_url_desc")}>
@@ -131,7 +127,7 @@ const ALERTS_SECTIONS = [
 
 const DEVELOPER_SECTIONS = [
   {
-    id: "webserver", Icon: ServerIcon, title: "local_webserver", accent: "#34D399",
+    id: "webserver", title: "local_webserver",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("developer_mode")} desc={t("developer_mode_desc")}><ToggleSwitch value={s.DeveloperModeEnabled} onChange={v => u("DeveloperModeEnabled", v)} /></SettingRow>
       <SettingRow label={t("enable_web_server")} desc={t("enable_web_server_desc")}><ToggleSwitch value={s.WebServerEnabled} onChange={v => u("WebServerEnabled", v)} /></SettingRow>
@@ -143,7 +139,7 @@ const DEVELOPER_SECTIONS = [
     </>),
   },
   {
-    id: "permissions", Icon: ShieldIcon, title: "endpoint_permissions", accent: "#F87171",
+    id: "permissions", title: "endpoint_permissions",
     fields: (s: any, u: (k: string, v: any) => void, t: any) => (<>
       <SettingRow label={t("allow_get_cookie")} desc={t("allow_get_cookie_desc")}><ToggleSwitch value={s.AllowGetCookie} onChange={v => u("AllowGetCookie", v)} /></SettingRow>
       <SettingRow label={t("allow_get_accounts")} desc={t("allow_get_accounts_desc")}><ToggleSwitch value={s.AllowGetAccounts} onChange={v => u("AllowGetAccounts", v)} /></SettingRow>
@@ -161,28 +157,18 @@ const SECTIONS_BY_TAB: Record<TabId, any[]> = {
 };
 
 export default function Settings() {
-  const navigate = useNavigate();
   const { t, setLanguage } = useLanguage();
   const [activeTab, setActiveTab] = useState<TabId>("app");
   const [settings, setSettings] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [error, setError] = useState("");
-  const [originalLanguage, setOriginalLanguage] = useState("en");
-  const isSaved = useRef(false);
   const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settingsRef = useRef<any>(null);
+  const [query, setQuery] = useState("");
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { loadSettings(); }, []);
-
-  useEffect(() => {
-    return () => {
-      if (!isSaved.current) {
-        setLanguage(originalLanguage);
-      }
-    };
-  }, [originalLanguage]);
 
   const DEFAULTS = {
     CheckForUpdates: true, SavePasswords: true, DisableAgingAlert: false,
@@ -212,8 +198,6 @@ export default function Settings() {
   const loadSettings = async () => {
     try {
       const data = await invoke<any>("get_settings");
-      const loadedLanguage = data?.Language || "en";
-      setOriginalLanguage(loadedLanguage);
       const merged = { ...DEFAULTS, ...data };
       settingsRef.current = merged;
       setSettings(merged);
@@ -224,18 +208,6 @@ export default function Settings() {
       settingsRef.current = def;
       setSettings(def);
     } finally { setLoading(false); }
-  };
-
-  const handleSave = async () => {
-    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
-    setSaving(true); setError(""); setSaveSuccess(false);
-    try {
-      await invoke("save_settings", { settings: settingsRef.current });
-      isSaved.current = true;
-      setOriginalLanguage(settingsRef.current?.Language || "en");
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 3000);
-    } catch (e) { setError(String(e)); } finally { setSaving(false); }
   };
 
   const updateField = (key: string, value: any) => {
@@ -253,11 +225,10 @@ export default function Settings() {
     autoSaveTimer.current = setTimeout(async () => {
       try {
         await invoke("save_settings", { settings: settingsRef.current });
-        isSaved.current = true;
-        setOriginalLanguage(settingsRef.current.Language || "en");
+        setError("");
         setSaveSuccess(true);
         setTimeout(() => setSaveSuccess(false), 2000);
-      } catch { /* silent */ }
+      } catch (e) { setError(String(e)); }
     }, 1500);
   };
 
@@ -272,169 +243,75 @@ export default function Settings() {
     );
   }
 
-  const sections = SECTIONS_BY_TAB[activeTab] ?? [];
-  const activeTabDef = TABS.find(t => t.id === activeTab)!;
+  const activeTabDef = TABS.find(tab => tab.id === activeTab)!;
+  const needle = query.trim().toLowerCase();
+
+  // While searching, look through every area; otherwise show the chosen one.
+  const sections = (needle ? TABS.flatMap(tab => SECTIONS_BY_TAB[tab.id]) : SECTIONS_BY_TAB[activeTab])
+    .map((section: any) => {
+      const rows = settings ? Children.toArray(section.fields(settings, updateField, t).props.children) : [];
+      return {
+        id: section.id as string,
+        title: t(section.title),
+        rows: needle
+          ? rows.filter(row => isValidElement(row) && `${(row as ReactElement<any>).props.label} ${(row as ReactElement<any>).props.desc}`.toLowerCase().includes(needle))
+          : rows,
+      };
+    })
+    .filter(section => section.rows.length > 0);
+
+  const jumpTo = (id: string) => scrollRef.current?.querySelector(`#set-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   return (
-    <div style={{ height: "100%", display: "flex", flexDirection: "column", background: "var(--bg)", overflow: "hidden" }}>
-
-      {/* Top navigation bar */}
-      <div style={{
-        padding: "0 24px",
-        borderBottom: "1px solid var(--glass-line-strong)",
-        background: "var(--panel-bg)",
-        display: "flex", alignItems: "stretch", justifyContent: "space-between",
-        flexShrink: 0, height: 48,
-      }}>
-        {/* Tabs */}
-        <div style={{ display: "flex", alignItems: "stretch", gap: 0 }}>
-          {TABS.map(({ id, label, Icon, accent }) => {
-            const active = activeTab === id;
-            return (
+    <div className="settings">
+      <aside className="settings-nav">
+        <label className="settings-search">
+          <SearchIcon size={13} />
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder={t("search_settings")} aria-label={t("search_settings")} />
+        </label>
+        {TABS.map(({ id, label, Icon }) => {
+          const active = !needle && activeTab === id;
+          return (
+            <div key={id}>
               <button
-                key={id}
-                onClick={() => setActiveTab(id as TabId)}
-                style={{
-                  display: "flex", alignItems: "center", gap: 7,
-                  padding: "0 16px", border: "none", background: "transparent",
-                  color: active ? "var(--t1)" : "var(--t3)",
-                  fontSize: 12, fontWeight: active ? 700 : 500,
-                  cursor: "pointer", transition: "all .15s",
-                  borderBottom: active ? `2px solid ${accent}` : "2px solid transparent",
-                  marginBottom: -1,
-                }}
-                onMouseEnter={e => { if (!active) e.currentTarget.style.color = "var(--t2)"; }}
-                onMouseLeave={e => { if (!active) e.currentTarget.style.color = "var(--t3)"; }}
+                className={`settings-nav-item${active ? " active" : ""}`}
+                onClick={() => { setQuery(""); setActiveTab(id); scrollRef.current?.scrollTo({ top: 0 }); }}
               >
-                <Icon size={13} color={active ? accent : "currentColor"} />
-                {t(label)}
+                <Icon size={14} /> {t(label)}
               </button>
-            );
-          })}
-        </div>
-
-        {/* Back button */}
-        <button
-          onClick={() => navigate("/")}
-          style={{
-            display: "flex", alignItems: "center", gap: 6,
-            padding: "0 12px", border: "none", background: "transparent",
-            color: "var(--t3)", fontSize: 11.5, fontWeight: 600,
-            cursor: "pointer", transition: "color .12s",
-          }}
-          onMouseEnter={e => e.currentTarget.style.color = "var(--t2)"}
-          onMouseLeave={e => e.currentTarget.style.color = "var(--t3)"}
-        >
-          <ChevronLeftIcon size={12} /> {t("back_btn")}
-        </button>
-      </div>
-
-      {/* Page header for active tab */}
-      <div style={{
-        padding: "20px 28px 16px",
-        borderBottom: "1px solid var(--glass-line-2)",
-        flexShrink: 0,
-        background: `linear-gradient(135deg, ${activeTabDef.accent}06 0%, transparent 60%)`,
-      }}>
-        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <div style={{
-              width: 38, height: 38, borderRadius: 10, flexShrink: 0,
-              background: activeTabDef.accent + "14",
-              border: `1px solid ${activeTabDef.accent}28`,
-              display: "flex", alignItems: "center", justifyContent: "center",
-            }}>
-              <activeTabDef.Icon size={17} color={activeTabDef.accent} />
+              {active && sections.map(section => (
+                <button key={section.id} className="settings-nav-sub" onClick={() => jumpTo(section.id)}>{section.title}</button>
+              ))}
             </div>
-            <div>
-              <div style={{ fontSize: 17, fontWeight: 900, color: "var(--t1)", letterSpacing: "-0.3px" }}>
-                {t(activeTabDef.label)} {t("settings")}
-              </div>
-              <div style={{ fontSize: 11, color: "var(--t3)", marginTop: 2 }}>{t(activeTabDef.desc)}</div>
-            </div>
+          );
+        })}
+      </aside>
+
+      <div ref={scrollRef} className="scroll settings-body">
+        <div className="settings-head">
+          <div>
+            <h1>{needle ? t("settings") : t(activeTabDef.label)}</h1>
+            {!needle && <p>{t(activeTabDef.desc)}</p>}
           </div>
-
-          {error && (
-            <div style={{ padding: "7px 13px", borderRadius: 8, background: "rgba(248,113,113,0.07)", border: "1px solid rgba(248,113,113,0.18)", color: "var(--red)", fontSize: 11.5 }}>
-              {error}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Settings content — 2 col grid */}
-      <div className="scroll" style={{ flex: 1, padding: "20px 28px 24px" }}>
-        {activeTab === "app" && <DataSecurityCard />}
-        {activeTab === "app" && <div style={{ maxWidth: 1100, marginBottom: 14 }}><UpdateSettings /></div>}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, maxWidth: 1100 }}>
-          {settings && sections.map((section: any) => (
-            <div key={section.id} style={{
-              background: "var(--g01)",
-              border: "1px solid var(--glass-line-strong)",
-              borderRadius: 14,
-              overflow: "hidden",
-              transition: "border-color .2s",
-            }}
-              onMouseEnter={e => e.currentTarget.style.borderColor = "var(--g10)"}
-              onMouseLeave={e => e.currentTarget.style.borderColor = "var(--g06)"}
-            >
-              {/* Section header */}
-              <div style={{
-                padding: "12px 18px",
-                borderBottom: "1px solid var(--glass-line)",
-                background: section.accent + "06",
-                display: "flex", alignItems: "center", gap: 9,
-              }}>
-                <div style={{
-                  width: 26, height: 26, borderRadius: 7,
-                  background: section.accent + "18",
-                  border: `1px solid ${section.accent}30`,
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                }}>
-                  <section.Icon size={12} color={section.accent} />
-                </div>
-                <span style={{ fontSize: 11, fontWeight: 800, color: "var(--t1)", letterSpacing: "0.04em" }}>{t(section.title)}</span>
-              </div>
-
-              {/* Fields */}
-              <div style={{ padding: "4px 18px" }}>
-                {section.fields(settings, updateField, t)}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Footer save bar */}
-      <div style={{
-        padding: "11px 28px",
-        borderTop: "1px solid var(--glass-line)",
-        background: "var(--panel-bg)",
-        display: "flex", justifyContent: "space-between", alignItems: "center",
-        flexShrink: 0,
-      }}>
-        <div style={{ minHeight: 20 }}>
           {saveSuccess && (
-            <span style={{ color: "var(--green)", fontSize: 11.5, fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}>
+            <span role="status" style={{ color: "var(--green)", fontSize: 11.5, fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}>
               <CheckIcon size={12} color="var(--green)" /> {t("settings_saved_success")}
             </span>
           )}
         </div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <button onClick={() => navigate("/")} disabled={saving} style={{ padding: "7px 16px", borderRadius: 8, border: "1px solid var(--glass-line-strong)", background: "transparent", color: "var(--t2)", fontSize: 12, fontWeight: 600, cursor: "pointer", transition: "all .15s" }}
-            onMouseEnter={e => { e.currentTarget.style.color = "var(--t1)"; e.currentTarget.style.background = "var(--g03)"; }}
-            onMouseLeave={e => { e.currentTarget.style.color = "var(--t2)"; e.currentTarget.style.background = "transparent"; }}>
-            {t("cancel")}
-          </button>
-          <button onClick={handleSave} disabled={saving} style={{ padding: "7px 20px", borderRadius: 8, border: "none", background: saving ? "var(--g08)" : "var(--accent)", color: saving ? "var(--t3)" : "#0a0a0a", fontSize: 12, fontWeight: 800, cursor: saving ? "not-allowed" : "pointer", boxShadow: saving ? "none" : "0 2px 12px var(--g10)", transition: "all .15s", display: "flex", alignItems: "center", gap: 6 }}
-            onMouseEnter={e => { if (!saving) e.currentTarget.style.filter = "brightness(1.06)"; }}
-            onMouseLeave={e => { if (!saving) e.currentTarget.style.filter = "none"; }}>
-            {saving
-              ? <><LoaderIcon size={12} style={{ animation: "spin 1s linear infinite" }} /> {t("saving_settings_status")}</>
-              : <><CheckIcon size={12} color="#0a0a0a" /> {t("save_settings")}</>
-            }
-          </button>
-        </div>
+
+        {error && <div role="alert" style={{ color: "var(--red)", fontSize: 12 }}>{error}</div>}
+
+        {!needle && activeTab === "app" && <><DataSecurityCard /><UpdateSettings /></>}
+
+        {sections.map(section => (
+          <section key={section.id} id={`set-${section.id}`}>
+            <h2>{section.title}</h2>
+            <div className="settings-group">{section.rows}</div>
+          </section>
+        ))}
+
+        {needle && sections.length === 0 && <div style={{ color: "var(--t3)", fontSize: 12 }}>{t("no_settings_found")}</div>}
       </div>
     </div>
   );
@@ -483,23 +360,23 @@ function DataSecurityCard() {
   const isPasswordMode = mode === "password";
 
   return (
-    <div style={{ borderRadius: 14, marginBottom: 16, background: "var(--g01)", border: "1px solid var(--glass-line-strong)", overflow: "hidden" }}>
+    <div style={{ borderRadius: 14, background: "var(--surface)", border: "1px solid var(--border)", overflow: "hidden", flexShrink: 0 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 16, padding: "14px 18px" }}>
         <div style={{
           width: 36, height: 36, borderRadius: 9, flexShrink: 0,
-          background: isPasswordMode ? "rgba(167,139,250,0.14)" : "var(--g06)",
-          border: `1px solid ${isPasswordMode ? "rgba(167,139,250,0.3)" : "var(--g08)"}`,
+          background: isPasswordMode ? "color-mix(in srgb, var(--accent) 14%, transparent)" : "var(--g06)",
+          border: `1px solid ${isPasswordMode ? "color-mix(in srgb, var(--accent) 30%, transparent)" : "var(--g08)"}`,
           display: "flex", alignItems: "center", justifyContent: "center",
         }}>
-          <ShieldIcon size={15} color={isPasswordMode ? "#A78BFA" : "var(--t2)"} />
+          <ShieldIcon size={15} color={isPasswordMode ? "var(--accent)" : "var(--t2)"} />
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 3 }}>
             <span style={{ fontSize: 12, fontWeight: 800, color: "var(--t1)" }}>Data Security</span>
             <span style={{
               fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 99,
-              background: isPasswordMode ? "rgba(167,139,250,0.14)" : "var(--g06)",
-              color: isPasswordMode ? "#A78BFA" : "var(--t3)",
+              background: isPasswordMode ? "color-mix(in srgb, var(--accent) 14%, transparent)" : "var(--g06)",
+              color: isPasswordMode ? "var(--accent)" : "var(--t3)",
             }}>{isPasswordMode ? "PASSWORD LOCKED" : "DEFAULT ENCRYPTION"}</span>
           </div>
           <div style={{ fontSize: 10.5, color: "var(--t3)" }}>
@@ -515,7 +392,7 @@ function DataSecurityCard() {
               border: "1px solid var(--g08)", background: "transparent",
               color: "var(--t3)", fontSize: 11, fontWeight: 600, cursor: "pointer", transition: "all .12s",
             }}
-            onMouseEnter={e => { e.currentTarget.style.color = "#A78BFA"; e.currentTarget.style.borderColor = "rgba(167,139,250,0.3)"; }}
+            onMouseEnter={e => { e.currentTarget.style.color = "var(--accent)"; e.currentTarget.style.borderColor = "color-mix(in srgb, var(--accent) 30%, transparent)"; }}
             onMouseLeave={e => { e.currentTarget.style.color = "var(--t3)"; e.currentTarget.style.borderColor = "var(--g08)"; }}
           >
             {isPasswordMode ? "Switch to Default" : "Enable Password Lock"}
@@ -540,7 +417,7 @@ function DataSecurityCard() {
               {err && <div style={{ fontSize: 10.5, color: "var(--red)", fontWeight: 600, marginBottom: 10 }}>{err}</div>}
               <div style={{ display: "flex", gap: 8 }}>
                 <button onClick={reset} disabled={busy} style={{ padding: "6px 13px", borderRadius: 8, border: "1px solid var(--g08)", background: "transparent", color: "var(--t3)", fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Cancel</button>
-                <button onClick={handleDisable} disabled={busy || !pwd1} style={{ padding: "6px 13px", borderRadius: 8, border: "none", background: "rgba(167,139,250,0.15)", color: "#A78BFA", fontSize: 11, fontWeight: 700, cursor: "pointer", opacity: busy || !pwd1 ? 0.5 : 1 }}>
+                <button onClick={handleDisable} disabled={busy || !pwd1} style={{ padding: "6px 13px", borderRadius: 8, border: "none", background: "color-mix(in srgb, var(--accent) 15%, transparent)", color: "var(--accent)", fontSize: 11, fontWeight: 700, cursor: "pointer", opacity: busy || !pwd1 ? 0.5 : 1 }}>
                   {busy ? "Switching…" : "Switch to Default"}
                 </button>
               </div>
@@ -566,7 +443,7 @@ function DataSecurityCard() {
               {err && <div style={{ fontSize: 10.5, color: "var(--red)", fontWeight: 600, marginBottom: 10 }}>{err}</div>}
               <div style={{ display: "flex", gap: 8 }}>
                 <button onClick={reset} disabled={busy} style={{ padding: "6px 13px", borderRadius: 8, border: "1px solid var(--g08)", background: "transparent", color: "var(--t3)", fontSize: 11, fontWeight: 600, cursor: "pointer" }}>Cancel</button>
-                <button onClick={handleEnable} disabled={busy || !pwd1 || !pwd2} style={{ padding: "6px 13px", borderRadius: 8, border: "none", background: "rgba(167,139,250,0.15)", color: "#A78BFA", fontSize: 11, fontWeight: 700, cursor: "pointer", opacity: busy || !pwd1 || !pwd2 ? 0.5 : 1 }}>
+                <button onClick={handleEnable} disabled={busy || !pwd1 || !pwd2} style={{ padding: "6px 13px", borderRadius: 8, border: "none", background: "color-mix(in srgb, var(--accent) 15%, transparent)", color: "var(--accent)", fontSize: 11, fontWeight: 700, cursor: "pointer", opacity: busy || !pwd1 || !pwd2 ? 0.5 : 1 }}>
                   {busy ? "Securing…" : "Enable Password Lock"}
                 </button>
               </div>
@@ -580,13 +457,10 @@ function DataSecurityCard() {
 
 export function SettingRow({ label, desc, children }: { label: string; desc?: string; children: React.ReactNode }) {
   return (
-    <div style={{
-      display: "flex", alignItems: "center", justifyContent: "space-between",
-      padding: "11px 0", borderBottom: "1px solid var(--glass-line-2)", gap: 12,
-    }}>
+    <div className="setting-row">
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 12, fontWeight: 600, color: "var(--t1)", lineHeight: 1.3 }}>{label}</div>
-        {desc && <div style={{ fontSize: 10, color: "var(--t3)", marginTop: 2, lineHeight: 1.4 }}>{desc}</div>}
+        <div style={{ fontSize: 13, fontWeight: 700, color: "var(--t1)", lineHeight: 1.3 }}>{label}</div>
+        {desc && <div style={{ fontSize: 11.5, color: "var(--t2)", marginTop: 4, lineHeight: 1.5 }}>{desc}</div>}
       </div>
       <div style={{ flexShrink: 0 }}>{children}</div>
     </div>

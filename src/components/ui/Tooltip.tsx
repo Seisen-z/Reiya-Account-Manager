@@ -117,7 +117,7 @@ export const Tooltip: FC<TooltipProps> = ({
                   whiteSpace: "nowrap",
                   padding: "4px 9px",
                   borderRadius: 6,
-                  background: "rgba(18, 20, 26, 0.96)",
+                  background: "rgba(18, 18, 18, 0.96)",
                   backdropFilter: "blur(14px)",
                   border: "1px solid var(--g07)",
                   color: "var(--t1)",

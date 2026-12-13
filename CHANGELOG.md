@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.4.0 - 2026-12-13
+
+### Added
+- **Performance tab:** three profiles, a recommendation based on your PC, and controls for frame rate, graphics, CPU and memory across your accounts. Nothing is limited until you turn it on.
+- **Running now** on Home: every open account with a live preview, CPU and RAM use, and buttons to focus, hide or close it.
+- Auto-sort fills the gap when a window closes, puts an account back in its own spot, and can leave your MAIN window alone.
+
+### Improved
+- New black and white design with the tabs on top and a highlight that glides between options.
+- Windows tab rebuilt. Canvas sort can fill a screen with a ready-made layout in one click.
+- Windows are split evenly between the monitors you pick.
+- Simpler Home, Changelog, Premium, Theme and Play stats. Premium lists how many accounts each plan can generate.
+- Recently played shows up to 36 games on one page.
+
+### Fixed
+- Choosing a theme no longer turns off Run on startup.
+- The right-click menu on an account near the bottom of the list opens next to the pointer.
+
 ## v1.2.9 - 2026-12-09
 
 ### Improved

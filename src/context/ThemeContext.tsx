@@ -40,23 +40,23 @@ export const THEMES: Theme[] = [
     id: "reiya-dark",
     name: "Reiya Dark",
     category: "dark",
-    description: "The classic look",
-    previewBg: "#07080a",
-    previewAccent: "#E8E8E8",
+    description: "Black and white",
+    previewBg: "#000000",
+    previewAccent: "#FFFFFF",
     vars: {
-      "--bg": "#07080a",
-      "--surface": "#0e0f13",
-      "--surface-2": "#141519",
-      "--surface-3": "#1a1b22",
-      "--accent": "#E8E8E8",
-      "--accent-text": "#0a0a0a",
-      "--t1": "#F0F1F6",
-      "--t2": "#8B8FA8",
-      "--t3": "#4B4E64",
+      "--bg": "#000000",
+      "--surface": "#0a0a0a",
+      "--surface-2": "#121212",
+      "--surface-3": "#1c1c1c",
+      "--accent": "#FFFFFF",
+      "--accent-text": "#000000",
+      "--t1": "#FFFFFF",
+      "--t2": "#A3A3A3",
+      "--t3": "#6B6B6B",
       "--green": "#34D399",
       "--amber": "#FBBF24",
       "--red": "#F87171",
-      "--border": "rgba(255,255,255,0.06)",
+      "--border": "rgba(255,255,255,0.09)",
     },
   },
   {
@@ -803,12 +803,12 @@ export function applyTheme(theme: Theme) {
   root.style.setProperty("--glass-line",        g(0.05));
   root.style.setProperty("--glass-line-strong", g(0.08));
 
-  root.style.setProperty("--panel-bg",       light ? theme.vars["--surface"]   : "rgba(8,9,12,0.5)");
+  root.style.setProperty("--panel-bg",       light ? theme.vars["--surface"]   : "rgba(10,10,10,0.5)");
   root.style.setProperty("--input-bg",       light ? "#ffffff"                 : "var(--surface-2)");
-  root.style.setProperty("--input-bg-solid", light ? "#ffffff"                 : "#0e0f13");
+  root.style.setProperty("--input-bg-solid", light ? "#ffffff"                 : "#0a0a0a");
   root.style.setProperty("--input-border",   light ? "rgba(0,0,0,0.12)"        : "rgba(255,255,255,0.07)");
   root.style.setProperty("--input-focus",    light ? "rgba(0,0,0,0.25)"        : "rgba(232,232,232,0.25)");
-  root.style.setProperty("--modal-bg",       light ? "#ffffff"                 : "rgba(10,11,16,0.97)");
+  root.style.setProperty("--modal-bg",       light ? "#ffffff"                 : "rgba(10,10,10,0.98)");
   root.style.setProperty("--modal-border",   light ? "rgba(0,0,0,0.10)"        : "rgba(255,255,255,0.08)");
   root.style.setProperty("--chart-line",     theme.vars["--accent"]);
   root.style.setProperty("--logo-filter", halloween ? "sepia(1) saturate(6) hue-rotate(350deg)" : light ? "brightness(0)" : "none");

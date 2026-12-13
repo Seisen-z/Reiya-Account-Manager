@@ -42,6 +42,7 @@ static SETTINGS_IO: Mutex<()> = Mutex::new(());
 static BOOTSTRAPPER_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 mod backup;
+mod performance;
 mod browser_extractor;
 mod premium;
 mod telemetry;
@@ -1799,6 +1800,7 @@ async fn launch_account(
     };
 
     multi_state.begin_launch();
+    performance::before_launch();
     let (opt_pid, launcher) = if let Some((win, exe)) = reiya {
         if app.get_webview_window(win.label()).is_none() {
             return Err("Launch cancelled by user".into());
@@ -3247,8 +3249,10 @@ fn save_settings(settings: serde_json::Value, state: tauri::State<'_, MultiState
     // Sync RunOnStartup to Windows registry
     #[cfg(windows)]
     {
-        let run_on_startup = settings.get("RunOnStartup").and_then(|v| v.as_bool()).unwrap_or(false);
-        sync_run_on_startup(run_on_startup);
+        // A partial save (e.g. just the theme) leaves the startup entry as it is.
+        if let Some(run_on_startup) = settings.get("RunOnStartup").and_then(|v| v.as_bool()) {
+            sync_run_on_startup(run_on_startup);
+        }
     }
 
     let _ = rpc; // RPC is always-on; started at app launch, not from settings
@@ -4556,7 +4560,7 @@ async fn add_recent_game_internal(place_id_str: &str) -> Result<(), String> {
         t_b.cmp(t_a)
     });
 
-    recent_games_list.truncate(20);
+    recent_games_list.truncate(36);
 
     val["RecentGames"] = serde_json::Value::Array(recent_games_list);
 
@@ -5485,6 +5489,8 @@ fn apply_fastflags_to_exe(exe: &Path) {
     } else {
         String::new()
     };
+
+    let content = performance::merged_flags(content);
 
     // Treat missing file or empty object as "no flags" — remove the override.
     let is_empty = content.is_empty()
@@ -6889,7 +6895,7 @@ fn rbx_grid_dims(w: i32, h: i32, k: usize) -> (usize, usize) {
     let target = 16.0f64 / 9.0;
     let (mut best, mut best_score) = ((1usize, k.max(1)), f64::MAX);
     for c in 1..=k.max(1) {
-        let r = (k.max(1) + c - 1) / c;
+        let r = k.max(1).div_ceil(c);
         let (cw, ch) = (w as f64 / c as f64, h as f64 / r as f64);
         let score = (cw / ch / target).ln().abs() + 0.12 * ((c * r - k.max(1)) as f64);
         if score < best_score {
@@ -6966,7 +6972,7 @@ fn rbx_style_cells(style: &str, w: i32, h: i32, k: usize, fw: i32, fh: i32) -> V
                 row_sizes.push(t);
                 left -= t;
             }
-            row_sizes.extend(std::iter::repeat(1).take(k - paired));
+            row_sizes.extend(std::iter::repeat_n(1, k - paired));
             let rows = row_sizes.len() as i32;
             for (ri, cnt) in row_sizes.iter().enumerate() {
                 let (y0, y1) = part(h, ri as i32, rows);
@@ -7031,19 +7037,25 @@ fn rbx_style_cells(style: &str, w: i32, h: i32, k: usize, fw: i32, fh: i32) -> V
     out
 }
 
-/// Tile `n` windows across `areas` (usable areas, in order). Each monitor takes `cap` windows
-/// before the next one is used; the last monitor takes any overflow. The whole layout is
-/// mirrored for the chosen corner. Returns one (x, y, w, h) per window, in window order.
+/// Tile `n` windows across `areas` (usable areas, in order). A `cap` of 0 splits them evenly
+/// between the monitors; otherwise each monitor takes `cap` windows before the next one is
+/// used and the last monitor takes any overflow. The whole layout is mirrored for the chosen corner. Returns one (x, y, w, h) per window, in window order.
 #[cfg(windows)]
 fn rbx_tile_layout(style: &str, areas: &[windows_sys::Win32::Foundation::RECT], n: usize, cap: usize, flip_x: bool, flip_y: bool, fw: i32, fh: i32) -> Vec<(i32, i32, i32, i32)> {
     let mut out = Vec::with_capacity(n);
     if areas.is_empty() {
         return out;
     }
-    let cap = cap.max(1);
-    let mut counts = vec![0usize; areas.len()];
-    for i in 0..n {
-        counts[(i / cap).min(areas.len() - 1)] += 1;
+    let m = areas.len();
+    let mut counts = vec![0usize; m];
+    if cap == 0 {
+        for (i, c) in counts.iter_mut().enumerate() {
+            *c = n / m + usize::from(i < n % m);
+        }
+    } else {
+        for i in 0..n {
+            counts[i.checked_div(cap).unwrap_or(0).min(m - 1)] += 1;
+        }
     }
     for (ai, wa) in areas.iter().enumerate() {
         let k = counts[ai];
@@ -7066,20 +7078,65 @@ fn rbx_style_preview(style: String, w: i32, h: i32, k: usize, fw: i32, fh: i32) 
     rbx_style_cells(&style, w.max(1), h.max(1), k, fw, fh).into_iter().map(|(x, y, cw, ch)| [x, y, cw, ch]).collect()
 }
 
+/// Set by the "Arrange now" button; the sorting thread picks it up.
+static SORT_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Windows in the order they were last arranged, so the Windows page can name each spot.
+static SORTED: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+
+#[tauri::command]
+fn rbx_sort_now() {
+    SORT_NOW.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn rbx_sorted() -> Vec<i64> {
+    SORTED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// What an account is sorted by: the account when known, otherwise just its window.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum SpotKey {
+    Account(i64),
+    Window(isize),
+}
+
+/// Put windows in a stable order: each account keeps the rank it got the first time it was
+/// seen, so a relaunched client returns to its spot. MAIN is left out when `skip` names it.
+fn rbx_spot_order(windows: &[(isize, SpotKey)], ranks: &mut Vec<SpotKey>, skip: Option<i64>) -> Vec<isize> {
+    let mut ranked: Vec<(usize, isize)> = Vec::new();
+    for &(window, key) in windows {
+        if skip.is_some_and(|main| key == SpotKey::Account(main)) {
+            continue;
+        }
+        let rank = ranks.iter().position(|k| *k == key).unwrap_or_else(|| {
+            ranks.push(key);
+            ranks.len() - 1
+        });
+        ranked.push((rank, window));
+    }
+    ranked.sort_unstable();
+    ranked.into_iter().map(|(_, window)| window).collect()
+}
+
 /// What auto sort would do with `n` windows on the chosen monitors (absolute screen coordinates).
 #[tauri::command]
 fn rbx_tile_preview(style: String, corner: String, monitors: Vec<String>, n: usize, cap: usize, fw: i32, fh: i32) -> Vec<[i32; 4]> {
     #[cfg(windows)]
     {
         let areas = rbx_target_work_areas(&monitors);
-        return rbx_tile_layout(&style, &areas, n, cap, corner.ends_with("right"), corner.starts_with("bottom"), fw, fh)
-            .into_iter().map(|(x, y, w, h)| [x, y, w, h]).collect();
+        rbx_tile_layout(&style, &areas, n, cap, corner.ends_with("right"), corner.starts_with("bottom"), fw, fh)
+            .into_iter().map(|(x, y, w, h)| [x, y, w, h]).collect()
     }
     #[cfg(not(windows))]
     {
         let _ = (style, corner, monitors, n, cap, fw, fh);
         vec![]
     }
+}
+
+/// How many windows a monitor takes before the next one is used; 0 = split evenly.
+fn rbx_per_monitor() -> usize {
+    if read_bool_setting("AutoSortSpread", true) { 0 } else { read_usize_setting("AutoSortMaxPerMonitor", 6) }
 }
 
 fn read_usize_setting(key: &str, default: usize) -> usize {
@@ -7258,7 +7315,7 @@ fn read_free_resize_roblox() -> bool {
 /// Roblox enforces its minimum through WM_GETMINMAXINFO; SetWindowPos with
 /// SWP_NOSENDCHANGING skips that check. This runs entirely outside the Roblox process.
 #[cfg(windows)]
-fn start_roblox_free_resize() {
+fn start_roblox_free_resize(app: tauri::AppHandle) {
     use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -7283,10 +7340,10 @@ fn start_roblox_free_resize() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible};
         unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
             let v = &mut *(lparam as *mut Vec<HWND>);
-            if IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && IsZoomed(hwnd) == 0 && is_roblox_window(hwnd) {
-                if !rbx_is_unmanaged_fullscreen(hwnd) {
-                    v.push(hwnd);
-                }
+            if IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && IsZoomed(hwnd) == 0 && is_roblox_window(hwnd)
+                && !rbx_is_unmanaged_fullscreen(hwnd)
+            {
+                v.push(hwnd);
             }
             1
         }
@@ -7322,9 +7379,34 @@ fn start_roblox_free_resize() {
     }
 
     /// Built-in mode: tile EVERY open Roblox window so they all fit on the chosen monitors.
-    fn tile_all(monitor_sel: &[String], corner: &str, style: &str, cap: usize, fw: i32, fh: i32, holding: &mut Holding, seen: &mut std::collections::HashSet<isize>) {
-        let mut wins = roblox_windows();
-        wins.sort_by_key(|h| { let mut pid = 0u32; unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(*h, &mut pid) }; pid });
+    /// Remembers who each process belongs to, and the order accounts first appeared in.
+    struct Spots {
+        app: tauri::AppHandle,
+        ranks: Vec<SpotKey>,
+        owners: std::collections::HashMap<u32, i64>,
+    }
+
+    impl Spots {
+        fn order(&mut self, wins: &[HWND]) -> Vec<HWND> {
+            let keyed: Vec<(isize, SpotKey)> = wins.iter().map(|&hwnd| {
+                let mut pid = 0u32;
+                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, &mut pid) };
+                let owner = self.owners.get(&pid).copied().or_else(|| performance::account_of(&self.app, pid));
+                if let Some(user_id) = owner {
+                    self.owners.insert(pid, user_id);
+                }
+                (hwnd as isize, owner.map_or(SpotKey::Window(hwnd as isize), SpotKey::Account))
+            }).collect();
+            let skip = read_bool_setting("AutoSortSkipMain", true).then(|| performance::current().main_user_id).flatten();
+            rbx_spot_order(&keyed, &mut self.ranks, skip).into_iter().map(|h| h as HWND).collect()
+        }
+    }
+
+    fn tile_all(spots: &mut Spots, monitor_sel: &[String], corner: &str, style: &str, cap: usize, fw: i32, fh: i32, holding: &mut Holding, seen: &mut std::collections::HashSet<isize>) {
+        let all = roblox_windows();
+        seen.extend(all.iter().map(|h| *h as isize));
+        let wins = spots.order(&all);
+        *SORTED.lock().unwrap_or_else(|e| e.into_inner()) = wins.iter().map(|h| *h as isize as i64).collect();
         if wins.is_empty() {
             return;
         }
@@ -7344,13 +7426,14 @@ fn start_roblox_free_resize() {
         }
     }
 
-    std::thread::spawn(|| {
+    std::thread::spawn(move || {
+        let mut spots = Spots { app, ranks: Vec::new(), owners: Default::default() };
         let mut enabled = read_free_resize_roblox();
         let mut auto_sort = read_bool_setting("AutoSortRoblox", false);
         let mut corner = read_string_setting("AutoSortCorner", "top-left");
         let mut monitor_sel = read_string_list_setting("AutoSortMonitors");
         let mut sort_mode = read_string_setting("AutoSortMode", "builtin");
-        let mut max_per = read_usize_setting("AutoSortMaxPerMonitor", 6);
+        let mut max_per = rbx_per_monitor();
         let mut style = read_string_setting("AutoSortStyle", "auto");
         let mut fixed_w = read_usize_setting("AutoSortFixedW", 350) as i32;
         let mut fixed_h = read_usize_setting("AutoSortFixedH", 335) as i32;
@@ -7358,7 +7441,8 @@ fn start_roblox_free_resize() {
         let mut last_scan = std::time::Instant::now();
         // Changing any sort setting re-sorts the windows that are already open.
         let sort_sig = |auto: bool, mode: &str, corner: &str, mons: &[String], cap: usize, style: &str, fw: i32, fh: i32| {
-            format!("{}|{}|{}|{:?}|{}|{}|{}x{}|{:?}", auto, mode, corner, mons, cap, style, fw, fh, if mode == "canvas" { read_roblox_layout() } else { vec![] })
+            let skip = read_bool_setting("AutoSortSkipMain", true).then(|| performance::current().main_user_id).flatten();
+            format!("{}|{}|{}|{:?}|{}|{}|{}x{}|{:?}|{:?}", auto, mode, corner, mons, cap, style, fw, fh, if mode == "canvas" { read_roblox_layout() } else { vec![] }, skip)
         };
         let mut last_sig = String::new();
         let mut resort = false;
@@ -7420,7 +7504,7 @@ fn start_roblox_free_resize() {
                 corner = read_string_setting("AutoSortCorner", "top-left");
                 monitor_sel = read_string_list_setting("AutoSortMonitors");
                 sort_mode = read_string_setting("AutoSortMode", "builtin");
-                max_per = read_usize_setting("AutoSortMaxPerMonitor", 6);
+                max_per = rbx_per_monitor();
                 style = read_string_setting("AutoSortStyle", "auto");
                 fixed_w = read_usize_setting("AutoSortFixedW", 350) as i32;
                 fixed_h = read_usize_setting("AutoSortFixedH", 335) as i32;
@@ -7448,7 +7532,7 @@ fn start_roblox_free_resize() {
                     }
                     let (w, ht) = (r.right - r.left, r.bottom - r.top);
                     let wrong_pos = (r.left - *x).abs() > 2 || (r.top - *y).abs() > 2;
-                    let wrong_size = size.map_or(false, |(sw, sh)| (w - sw).abs() > 2 || (ht - sh).abs() > 2);
+                    let wrong_size = size.is_some_and(|(sw, sh)| (w - sw).abs() > 2 || (ht - sh).abs() > 2);
                     if wrong_pos || wrong_size {
                         let (nw, nh) = size.unwrap_or((w, ht));
                         unsafe {
@@ -7468,6 +7552,9 @@ fn start_roblox_free_resize() {
                     last_dump_text = d;
                 }
             }
+            if SORT_NOW.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                resort = true;
+            }
             if resort {
                 resort = false;
                 if sort_mode == "canvas" {
@@ -7483,14 +7570,16 @@ fn start_roblox_free_resize() {
                         placed.push(r);
                     }
                 } else {
-                    tile_all(&monitor_sel, &corner, &style, max_per, fixed_w, fixed_h, &mut holding, &mut seen);
+                    tile_all(&mut spots, &monitor_sel, &corner, &style, max_per, fixed_w, fixed_h, &mut holding, &mut seen);
                 }
             }
             if auto_sort && last_scan.elapsed() >= std::time::Duration::from_millis(150) {
                 last_scan = std::time::Instant::now();
                 let wins = roblox_windows();
+                // A closed window (not merely a minimized one) lets the others grow into its space.
+                let closed = seen.iter().any(|h| unsafe { IsWindow(*h as HWND) } == 0);
                 seen.retain(|h| wins.contains(&(*h as HWND)));
-                let mut need_tile = false;
+                let mut need_tile = closed && sort_mode != "canvas" && read_bool_setting("AutoSortRefit", true);
                 for &hwnd in &wins {
                     if seen.contains(&(hwnd as isize)) {
                         continue;
@@ -7506,7 +7595,7 @@ fn start_roblox_free_resize() {
                 }
                 if need_tile {
                     // A new window changes the grid, so everything is re-tiled to keep it all on screen.
-                    tile_all(&monitor_sel, &corner, &style, max_per, fixed_w, fixed_h, &mut holding, &mut seen);
+                    tile_all(&mut spots, &monitor_sel, &corner, &style, max_per, fixed_w, fixed_h, &mut holding, &mut seen);
                 }
             }
             if !enabled {
@@ -8010,7 +8099,9 @@ pub fn run() {
             listen_for_show_requests(app.handle().clone());
 
             #[cfg(windows)]
-            start_roblox_free_resize();
+            start_roblox_free_resize(app.handle().clone());
+
+            performance::start(app.handle().clone());
 
             // ── System tray ───────────────────────────────────────────────
             {
@@ -8355,6 +8446,9 @@ pub fn run() {
             premium::premium_refund_check, premium::premium_refund_ack, premium::premium_activate, premium::premium_status, premium::premium_backup,
             premium::premium_backups, premium::premium_restore, premium::premium_restore_preferences, premium::premium_restart, premium::premium_deactivate,
             greet,
+            performance::get_performance, performance::save_performance, performance::performance_status,
+            performance::performance_pc, performance::performance_window, performance::performance_previews,
+            rbx_sort_now, rbx_sorted,
             get_accounts,
             add_account,
             add_accounts_bulk,
@@ -8453,12 +8547,39 @@ pub fn run() {
             send_heartbeat,
             get_live_count,
         ])
-        .run(context)
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while running tauri application")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                performance::release_all();
+            }
+        });
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{rbx_spot_order, SpotKey::Account};
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_are_split_between_monitors_or_fill_one_first() {
+        use windows_sys::Win32::Foundation::RECT;
+        let areas = [RECT { left: 0, top: 0, right: 1920, bottom: 1040 }, RECT { left: 1920, top: 0, right: 3000, bottom: 1872 }];
+        let second = |n, cap| rbx_tile_layout("grid", &areas, n, cap, false, false, 350, 335).iter().filter(|c| c.0 >= 1920).count();
+        assert_eq!((second(1, 0), second(3, 0), second(4, 0), second(3, 6), second(8, 6)), (0, 1, 2, 0, 2));
+    }
+
+    #[test]
+    fn a_relaunched_account_returns_to_its_spot_and_main_is_left_alone() {
+        let mut ranks = Vec::new();
+        let first = [(30, Account(3)), (10, Account(1)), (20, Account(2))];
+        assert_eq!(rbx_spot_order(&first, &mut ranks, None), [30, 10, 20]);
+        assert_eq!(rbx_spot_order(&[(10, Account(1)), (20, Account(2))], &mut ranks, None), [10, 20]);
+        // Account 3 comes back in a new window and takes the first spot again.
+        assert_eq!(rbx_spot_order(&[(10, Account(1)), (20, Account(2)), (99, Account(3))], &mut ranks, None), [99, 10, 20]);
+        assert_eq!(rbx_spot_order(&first, &mut ranks, Some(1)), [30, 20]);
+    }
+
     #[test]
     fn only_successful_accounts_use_the_generator_quota() {
         let now = chrono::Utc::now();

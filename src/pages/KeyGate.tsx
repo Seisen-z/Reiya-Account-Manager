@@ -136,7 +136,7 @@ export default function KeyGate({ reason, onValidated }: Props) {
           <button onClick={handleValidate} disabled={loading || !key.trim()} style={{
             height: 46, borderRadius: 12, border: "none",
             background: loading || !key.trim() ? "var(--g06)" : "var(--accent)",
-            color: loading || !key.trim() ? "var(--t3)" : "#07080a",
+            color: loading || !key.trim() ? "var(--t3)" : "#000000",
             fontSize: 13, fontWeight: 800, letterSpacing: "-0.1px",
             cursor: loading || !key.trim() ? "not-allowed" : "pointer",
             transition: "all .15s", display: "flex", alignItems: "center", justifyContent: "center", gap: 8,

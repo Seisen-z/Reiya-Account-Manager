@@ -60,11 +60,11 @@ export default function VaultUnlock({ onUnlocked }: Props) {
     }}>
       <div style={{
         width: 64, height: 64, borderRadius: 18,
-        background: "rgba(167,139,250,0.1)",
-        border: "1px solid rgba(167,139,250,0.25)",
+        background: "color-mix(in srgb, var(--accent) 10%, transparent)",
+        border: "1px solid color-mix(in srgb, var(--accent) 25%, transparent)",
         display: "flex", alignItems: "center", justifyContent: "center",
       }}>
-        <LockIcon size={28} color="rgba(167,139,250,0.9)" />
+        <LockIcon size={28} color="color-mix(in srgb, var(--accent) 90%, transparent)" />
       </div>
 
       {!confirmingReset ? (
@@ -101,7 +101,7 @@ export default function VaultUnlock({ onUnlocked }: Props) {
             disabled={loading || !password}
             style={{
               width: "100%", maxWidth: 300, height: 42, borderRadius: 12, border: "none",
-              background: "var(--accent)", color: "#07080a", fontSize: 12.5, fontWeight: 800,
+              background: "var(--accent)", color: "var(--accent-text)", fontSize: 12.5, fontWeight: 800,
               cursor: loading ? "default" : "pointer", opacity: loading ? 0.7 : 1,
             }}
           >

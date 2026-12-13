@@ -31,26 +31,18 @@ const statusTitles: Record<string, string> = {
   refunded: "Purchase refunded",
 };
 
-const ORANGE = "#FF6A00";
 const PLAN_ORDER: PlanId[] = ["free", "pro", "business"];
-const PLAN_TAGLINE: Record<PlanId, string> = {
-  free: "For trying Reiya with a few accounts",
-  pro: "For players running a bigger account list",
-  business: "For large account lists, with cloud backup",
-};
-const PLAN_FEATURES: Record<PlanId, string[]> = {
-  free: ["Up to 10 saved accounts", "Launch several accounts at once", "Encrypted local storage"],
-  pro: ["Up to 25 saved accounts", "Everything in Free"],
-  business: ["Up to 50 saved accounts", "Encrypted cloud backup", "Automatic backups every 30 minutes", "Restore your accounts on another PC"],
-};
-const COMPARE_ROWS: { label: string; value: (p: PlanId) => string | boolean }[] = [
+const PLAN_ROWS: { label: string; value: (p: PlanId) => string | boolean }[] = [
   { label: "Saved accounts", value: p => formatAccountCount(PLANS[p].accounts) },
-  { label: "Multi-launch & game search", value: () => true },
-  { label: "Encrypted local storage", value: () => true },
+  // Same quotas as generator_quota() in the backend.
+  { label: "Account Generator", value: p => ({ free: "1 every 3 days", pro: "2 every day", business: "5 every 5 hours" })[p] },
+  { label: "Launch several at once", value: () => true },
+  { label: "Encrypted on this PC", value: () => true },
   { label: "Encrypted cloud backup", value: p => PLANS[p].cloud },
+  { label: "Backup every 30 minutes", value: p => PLANS[p].cloud },
   { label: "Restore on another PC", value: p => PLANS[p].cloud },
-  { label: "Price per month", value: p => PLANS[p].price ?? "Free" },
 ];
+const TABLE_COLUMNS = "minmax(150px, 1.5fr) repeat(3, minmax(96px, 1fr))";
 
 const verificationStorageKey = "reiya_premium_last_verified_at";
 
@@ -93,7 +85,6 @@ export default function Premium() {
   const statusPending = useRef(false);
   const actionPending = useRef(false);
   const backupRequest = useRef(0);
-  const [chosen, setChosen] = useState<PlanId>("business");
 
   const checkStatus = useCallback(async () => {
     if (statusPending.current || actionPending.current) return;
@@ -188,140 +179,59 @@ export default function Premium() {
 
   const buy = (plan: PlanId) => void openUrl(`${webOrigin}/reiya?plan=${plan}#reiya-premium`);
 
+  const paid = status?.premium === true;
+  const cell: React.CSSProperties = { padding: "10px 12px", borderTop: "1px solid var(--border)", textAlign: "center" };
+  const card: React.CSSProperties = { padding: "18px 20px", fontSize: 12.5 };
+  const heading: React.CSSProperties = { fontSize: 14, fontWeight: 800, marginBottom: 10 };
+
   return (
-    <div className="scroll" style={{ padding: "28px 28px 40px" }}>
-      <div style={{ maxWidth: 860, margin: "0 auto", display: "flex", flexDirection: "column", gap: 22 }}>
+    <div className="scroll" style={{ height: "100%", overflowY: "auto", padding: "20px 26px 36px" }}>
+      <div style={{ maxWidth: 860, margin: "0 auto", display: "flex", flexDirection: "column", gap: 24 }}>
+        <header>
+          <h1 style={{ fontSize: 24, fontWeight: 800, letterSpacing: "-0.5px" }}>Premium</h1>
+          <p className="row-desc">More saved accounts, more generated accounts, and cloud backup on Business. Prices are per month, paid on seisen.store.</p>
+          {import.meta.env.DEV && <p className="row-desc" style={{ color: "var(--amber)" }}>Development mode uses the local Premium service on port 3000.</p>}
+        </header>
 
-        {/* ── Hero ── */}
-        <div style={{ textAlign: "center", padding: "8px 0 4px" }}>
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11, fontWeight: 900, letterSpacing: "0.12em", color: ORANGE, padding: "4px 12px", borderRadius: 99, background: `${ORANGE}18`, border: `1px solid ${ORANGE}40` }}>
-            ✦ REIYA PREMIUM
-          </div>
-          <h1 style={{ fontSize: 30, fontWeight: 900, letterSpacing: "-0.8px", margin: "14px 0 0", color: "var(--t1)" }}>
-            More accounts. Cloud backups. One app.
-          </h1>
-          <p style={{ color: "var(--t2)", fontSize: 13.5, margin: "10px auto 0", maxWidth: 520, lineHeight: 1.6 }}>
-            Start free with {freeLimit ?? PLANS.free.accounts} accounts. Upgrade when you need room for more, or want your accounts safely backed up online.
-          </p>
-          {import.meta.env.DEV && <p style={{ color: "var(--amber)", marginTop: 8 }}>Development mode uses the local Premium service on port 3000.</p>}
-        </div>
+        <section aria-label="Plans" style={{ display: "grid", gridTemplateColumns: TABLE_COLUMNS, fontSize: 12.5 }}>
+          <div />
+          {PLAN_ORDER.map(id => (
+            <div key={id} style={{ textAlign: "center", padding: "0 12px 14px" }}>
+              <div style={{ fontWeight: 800, fontSize: 13 }}>{PLANS[id].name}</div>
+              <div style={{ fontWeight: 800, fontSize: 24, marginTop: 4, fontVariantNumeric: "tabular-nums" }}>{PLANS[id].price ?? "€0"}</div>
+              <div className="row-desc" style={{ marginTop: 0 }}>{status && currentPlan === id ? "Your plan" : PLANS[id].price ? "per month" : "forever"}</div>
+            </div>
+          ))}
 
-        {/* ── Plan picker ── */}
-        <section style={{ padding: 20, borderRadius: 22, background: "var(--g01)", border: "1px solid var(--g06)" }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
-            <h2 style={{ fontSize: 17, fontWeight: 900, margin: 0, color: "var(--t1)" }}>Select a plan</h2>
-            <span style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "0.08em", color: "var(--t3)" }}>PRICES PER MONTH</span>
-          </div>
-          <div role="radiogroup" aria-label="Plans" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {PLAN_ORDER.map(id => {
-              const p = PLANS[id];
-              const selected = chosen === id;
-              const current = status !== null && currentPlan === id;
-              return (
-                <div
-                  key={id}
-                  role="radio"
-                  aria-checked={selected}
-                  tabIndex={0}
-                  onClick={() => setChosen(id)}
-                  onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setChosen(id); } }}
-                  style={{
-                    padding: "16px 18px", borderRadius: 16, cursor: "pointer", outline: "none",
-                    background: selected ? "var(--g03)" : "var(--g02)",
-                    border: `1.5px solid ${selected ? ORANGE : "var(--g06)"}`,
-                    boxShadow: selected ? `0 0 0 3px ${ORANGE}1F` : "none",
-                    transition: "border-color .15s, background .15s, box-shadow .15s",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                    <span style={{
-                      width: 22, height: 22, borderRadius: "50%", flexShrink: 0,
-                      border: `2px solid ${selected ? ORANGE : "var(--g20)"}`, background: selected ? ORANGE : "transparent",
-                      display: "flex", alignItems: "center", justifyContent: "center",
-                    }}>
-                      {selected && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>}
-                    </span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                        <span style={{ fontSize: 16, fontWeight: 900, color: "var(--t1)" }}>{p.name}</span>
-                        {id === "business" && <Badge color="#22C55E">POPULAR</Badge>}
-                        {current && <Badge color={ORANGE}>YOUR PLAN</Badge>}
-                      </div>
-                      <div style={{ fontSize: 12, color: "var(--t3)", marginTop: 3 }}>{PLAN_TAGLINE[id]}</div>
-                    </div>
-                    <div style={{ textAlign: "right", flexShrink: 0 }}>
-                      <div style={{ fontSize: 20, fontWeight: 900, color: "var(--t1)", fontVariantNumeric: "tabular-nums" }}>{p.price ?? "€0"}</div>
-                      <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.08em", color: "var(--t3)", marginTop: 2 }}>{p.price ? "PER MONTH" : "FOREVER"}</div>
-                    </div>
+          {PLAN_ROWS.map((row, i) => (
+            <div key={row.label} style={{ display: "contents" }}>
+              <div style={{ ...cell, textAlign: "left", paddingLeft: 0, color: "var(--t2)" }}>{row.label}</div>
+              {PLAN_ORDER.map(id => {
+                const v = i === 0 && id === "free" && freeLimit ? formatAccountCount(freeLimit) : row.value(id);
+                return (
+                  <div key={id} style={{ ...cell, fontWeight: 700, color: v === false ? "var(--t3)" : "var(--t1)" }}>
+                    {v === true ? <span aria-label="Included">✓</span> : v === false ? <span aria-label="Not included">–</span> : v}
                   </div>
-                  {selected && (
-                    <div style={{ marginTop: 14, paddingTop: 14, borderTop: "1px dashed var(--g08)" }}>
-                      <div style={{ fontSize: 10.5, fontWeight: 900, letterSpacing: "0.1em", color: "var(--t3)", marginBottom: 10 }}>
-                        {id === "free" ? "INCLUDED" : id === "pro" ? "EVERYTHING IN FREE, PLUS:" : "EVERYTHING IN PRO, PLUS:"}
-                      </div>
-                      <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
-                        {PLAN_FEATURES[id].map(f => (
-                          <div key={f} style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, color: "var(--t1)" }}>
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22C55E" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
-                            {f}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, marginTop: 18, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.06em", color: "var(--t3)" }}>
-              {chosen === "free" ? "NO PAYMENT NEEDED." : "PAY ON SEISEN.STORE, THEN ENTER YOUR KEY BELOW."}
-            </span>
-            <button
-              disabled={chosen === "free" || (status?.premium === true && currentPlan === chosen)}
-              onClick={() => buy(chosen)}
-              style={{
-                height: 44, padding: "0 30px", borderRadius: 99, border: "none", fontFamily: "inherit",
-                background: ORANGE, color: "#fff", fontSize: 14, fontWeight: 900, cursor: "pointer",
-                boxShadow: `0 6px 22px ${ORANGE}55`,
-                opacity: chosen === "free" || (status?.premium === true && currentPlan === chosen) ? 0.45 : 1,
-              }}
-            >
-              {chosen === "free" ? "You're on Free" : status?.premium === true && currentPlan === chosen ? "Current plan" : `Get ${PLANS[chosen].name}`}
-            </button>
-          </div>
+                );
+              })}
+            </div>
+          ))}
+
+          <div style={{ borderTop: "1px solid var(--border)" }} />
+          {PLAN_ORDER.map(id => (
+            <div key={id} style={{ ...cell, paddingTop: 14 }}>
+              {id !== "free" && (
+                <button className={`btn ${id === "business" ? "btn-primary" : "btn-ghost"}`} style={{ width: "100%" }}
+                  disabled={paid && currentPlan === id} onClick={() => buy(id)}>
+                  {paid && currentPlan === id ? "Current plan" : `Get ${PLANS[id].name}`}
+                </button>
+              )}
+            </div>
+          ))}
         </section>
 
-        {/* ── Compare ── */}
-        <section style={{ padding: 20, borderRadius: 22, background: "var(--g01)", border: "1px solid var(--g06)" }}>
-          <h2 style={{ fontSize: 17, fontWeight: 900, margin: "0 0 14px", color: "var(--t1)" }}>Compare plans</h2>
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(140px, 1.6fr) repeat(3, minmax(70px, 1fr))", fontSize: 12.5 }}>
-            <div />
-            {PLAN_ORDER.map(id => (
-              <div key={id} style={{ textAlign: "center", padding: "0 6px 10px", fontWeight: 900, color: id === currentPlan && status ? ORANGE : "var(--t1)" }}>{PLANS[id].name}</div>
-            ))}
-            {COMPARE_ROWS.map(row => (
-              <div key={row.label} style={{ display: "contents" }}>
-                <div style={{ padding: "11px 0", borderTop: "1px solid var(--g05)", color: "var(--t2)", fontWeight: 600 }}>{row.label}</div>
-                {PLAN_ORDER.map(id => {
-                  const v = row.value(id);
-                  return (
-                    <div key={id} style={{ padding: "11px 6px", borderTop: "1px solid var(--g05)", textAlign: "center", fontWeight: 800, color: v === false ? "var(--t3)" : "var(--t1)" }}>
-                      {v === true ? <span style={{ color: "#22C55E" }}>✓</span> : v === false ? "—" : v}
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* ── Your plan / activation ── */}
-        <section style={{ padding: 20, borderRadius: 22, background: "var(--g01)", border: "1px solid var(--g06)" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
-            <h2 style={{ fontSize: 17, fontWeight: 900, margin: 0, color: "var(--t1)", flex: 1 }}>{title}</h2>
-            {status?.premium && <Badge color={ORANGE}>{PLANS[currentPlan].name.toUpperCase()} · {Number.isFinite(PLANS[currentPlan].accounts) ? `${PLANS[currentPlan].accounts} ACCOUNTS` : "UNLIMITED ACCOUNTS"}</Badge>}
-          </div>
+        <section className="settings-group" style={card}>
+          <h2 style={heading}>{title}</h2>
           {checking && !status && <p role="status" style={{ color: "var(--t2)" }}>Checking your saved Premium key.</p>}
           {statusError && (
             <div role="status" style={{ color: "var(--t2)", marginBottom: 12, overflowWrap: "anywhere" }}>
@@ -336,7 +246,7 @@ export default function Premium() {
           )}
 
           {status?.state === "expired" && !status.premium && (
-            <div role="status" style={{ padding: 14, border: "1px solid var(--amber)", borderRadius: 12, marginBottom: 16 }}>
+            <div role="status" style={{ marginBottom: 16 }}>
               <p>Renew your plan to increase your account capacity and use cloud backups. Cloud snapshots expire 15 days after upload.</p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 12 }}>
                 <button className="btn btn-primary" onClick={() => void openUrl(webOrigin + "/reiya/account")}>Manage or renew</button>
@@ -389,7 +299,7 @@ export default function Premium() {
               <p style={{ color: "var(--t3)", fontSize: 11, marginTop: 12 }}>Keep your key private. Enter the same key on another computer to access your cloud backups.</p>
             </form>
           )}
-          <div style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid var(--g06)", display: "flex", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+          <div style={{ marginTop: 16, paddingTop: 12, borderTop: "1px solid var(--border)", display: "flex", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
             <div style={{ flex: 1, minWidth: 180, fontSize: 11, color: "var(--t2)" }} aria-live="polite">
               <div><strong>Last verified</strong> {lastVerified === null ? "No verification recorded" : new Date(lastVerified).toLocaleString()}</div>
               <div style={{ marginTop: 4 }}>
@@ -403,21 +313,16 @@ export default function Premium() {
           </div>
         </section>
 
-        {/* ── Cloud backup ── */}
         {activeProfile && (
-          <section style={{ padding: 20, borderRadius: 22, background: "var(--g01)", border: "1px solid var(--g06)" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <h2 style={{ fontSize: 17, fontWeight: 900, margin: 0, color: "var(--t1)", flex: 1 }}>Encrypted cloud backup</h2>
-              {!hasCloud && <Badge color="#60A5FA">BUSINESS</Badge>}
-            </div>
-            <p style={{ color: "var(--t2)", margin: "9px 0 16px", lineHeight: 1.55 }}>
+          <section className="settings-group" style={card}>
+            <h2 style={heading}>Encrypted cloud backup</h2>
+            <p style={{ color: "var(--t2)", margin: "0 0 14px", lineHeight: 1.55 }}>
               Back up accounts, credentials, games, settings and app preferences. Reiya keeps up to five cloud snapshots (2 MB each) for 15 days. Restoring replaces matching local data.
             </p>
             {!hasCloud && (
-              <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", borderRadius: 12, marginBottom: 14, background: "rgba(96,165,250,0.08)", border: "1px solid rgba(96,165,250,0.3)" }}>
-                <span style={{ flex: 1, fontSize: 12.5, color: "var(--t1)" }}>New cloud backups are part of the Business plan. You can still restore backups you already have.</span>
-                <button className="btn btn-primary" onClick={() => buy("business")}>Upgrade to Business</button>
-              </div>
+              <p style={{ color: "var(--t1)", marginBottom: 14 }}>
+                New cloud backups are part of the Business plan. You can still restore backups you already have.
+              </p>
             )}
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
               <button className="btn btn-primary" disabled={busy || !hasCloud} onClick={() => void run(async () => {
@@ -451,7 +356,7 @@ export default function Premium() {
               ))}
             </div>
             {restore && backups?.items?.some(backup => backup.id === restore) && (
-              <div style={{ marginTop: 16, padding: 16, border: "1px solid var(--amber)", borderRadius: 12 }}>
+              <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--border)" }}>
                 <p>Restore this snapshot and restart Reiya? This replaces matching local data. A local rollback copy is created automatically. Your local vault protection is retained.</p>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 12 }}>
                   <button className="btn btn-primary" disabled={busy} onClick={() => void run(async () => {
@@ -467,13 +372,5 @@ export default function Premium() {
         {(busy || message) && <p role="status" style={{ color: "var(--t2)", overflowWrap: "anywhere" }}>{busy ? "Working…" : message}</p>}
       </div>
     </div>
-  );
-}
-
-function Badge({ color, children }: { color: string; children: React.ReactNode }) {
-  return (
-    <span style={{ fontSize: 9.5, fontWeight: 900, letterSpacing: "0.08em", padding: "3px 8px", borderRadius: 6, color, background: `${color}1F`, border: `1px solid ${color}40`, whiteSpace: "nowrap" }}>
-      {children}
-    </span>
   );
 }

@@ -1,5 +1,7 @@
 import { FC, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useLanguage } from "../context/LanguageContext";
+import { field, Select } from "./Rows";
 
 type Rect = { x: number; y: number; w: number; h: number };
 export type Slot = Rect; // absolute virtual-screen pixels
@@ -15,19 +17,12 @@ export type Monitor = {
 const MIN_W = 80;
 const MIN_H = 50;
 const SNAP = 10; // monitor px
-const CONTROLS_W = 290; // side panel width + gap
 
-const btn = (primary = false, danger = false): React.CSSProperties => ({
-  height: 30, padding: "0 12px", borderRadius: 9, fontSize: 12, cursor: "pointer",
-  border: primary ? "none" : `1px solid ${danger ? "#f87171" : "var(--g07)"}`,
-  background: primary ? "var(--accent)" : "var(--g03)",
-  color: primary ? "#fff" : danger ? "#f87171" : "var(--t1)",
-});
+const SIDE_W = 250;
+const GAP = 18;
+const FILLS = ["grid", "mixed", "columns", "rows", "main-left", "main-top", "cascade"];
 
-const numInput: React.CSSProperties = {
-  width: 70, height: 28, padding: "0 8px", borderRadius: 8, outline: "none", fontSize: 12,
-  background: "var(--g03)", border: "1px solid var(--g07)", color: "var(--t1)", textAlign: "right",
-};
+const numInput: React.CSSProperties = { ...field, width: "100%", minWidth: 0 };
 
 const monLabel = (m: Monitor, i: number) =>
   `Monitor ${i + 1}${m.primary ? " (primary)" : ""} · ${m.w}×${m.h} · ${m.vertical ? "Vertical" : "Horizontal"}`;
@@ -37,17 +32,16 @@ const centerIn = (s: Rect, m: Monitor) => {
   return cx >= m.x && cx < m.x + m.w && cy >= m.y && cy < m.y + m.h;
 };
 
-/** Layout editor: one monitor at a time, drawn at the monitor's real aspect ratio and resolution. */
+/** Layout editor: one monitor at a time, drawn at the monitor's real aspect ratio. */
 export const RobloxCanvasEditor: FC<{
   layout: Slot[];
   onSaveLayout: (slots: Slot[]) => void;
-  /** Read-only preview (built-in auto sort): shows where windows WOULD go, nothing is editable. */
-  readOnly?: boolean;
-  computePreview?: (monitors: Monitor[], windows: RbxWindow[]) => Slot[];
-  previewNote?: React.ReactNode;
-  /** Monitor to show first (read-only preview follows the monitors chosen for auto sort). */
-  preferredMonitor?: string;
-}> = ({ layout, onSaveLayout, readOnly = false, computePreview, previewNote, preferredMonitor }) => {
+  /** Extra settings shown under the side panel. */
+  footer?: React.ReactNode;
+}> = ({ layout, onSaveLayout, footer }) => {
+  const { t } = useLanguage();
+  const [fillStyle, setFillStyle] = useState("grid");
+  const [fillCount, setFillCount] = useState(4);
   const [monitors, setMonitors] = useState<Monitor[]>([]);
   const [activeName, setActiveName] = useState<string>("");
   const [slotsLocal, setSlotsState] = useState<Slot[]>(layout);
@@ -69,7 +63,6 @@ export const RobloxCanvasEditor: FC<{
     ro.observe(rootEl);
     return () => ro.disconnect();
   }, [rootEl]);
-  useEffect(() => { if (preferredMonitor) setActiveName(preferredMonitor); }, [preferredMonitor]);
   const slotsRef = useRef<Slot[]>(layout);
   const dragRef = useRef<null | { i: number; edges: Edges; mx: number; my: number; start: Rect; move: boolean }>(null);
 
@@ -99,14 +92,10 @@ export const RobloxCanvasEditor: FC<{
     return <div ref={setRootEl} style={{ color: "var(--t2)", fontSize: 12 }}>Looking for monitors…</div>;
   }
 
-  const slots = readOnly ? (computePreview?.(monitors, wins) ?? []) : slotsLocal;
+  const slots = slotsLocal;
 
-  // Canvas = this monitor at true aspect ratio.
-  // Fit the whole monitor in the space actually available (no scrolling, no clipping).
-  const sideBySide = !readOnly && boxW >= 560 + CONTROLS_W;
-  const availW = Math.max(160, (sideBySide ? boxW - CONTROLS_W - 8 : boxW) - 6);
-  const availH = Math.max(160, vh - 300);
-  const scale = Math.min(availW / mon.w, availH / mon.h, 0.75);
+  // This monitor at its true shape, fitted beside the side panel without scrolling.
+  const scale = Math.min(Math.max(240, boxW - SIDE_W - GAP - 4) / mon.w, Math.max(320, vh - 250) / mon.h, 0.6);
   const cw = mon.w * scale, ch = mon.h * scale;
 
   const monSlotIdx = slots.map((s, i) => (centerIn(s, mon) ? i : -1)).filter(i => i >= 0);
@@ -118,7 +107,6 @@ export const RobloxCanvasEditor: FC<{
   };
 
   const down = (e: React.PointerEvent, i: number, edges: Edges, move: boolean) => {
-    if (readOnly) return;
     e.preventDefault(); e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     setSel(i);
@@ -217,6 +205,14 @@ export const RobloxCanvasEditor: FC<{
     setSel(null);
   };
 
+  /** Replace this monitor's slots with one of the built-in layouts. */
+  const fill = async () => {
+    const cells = await invoke<number[][]>("rbx_style_preview", { style: fillStyle, w: mon.ww, h: mon.wh, k: fillCount, fw: 350, fh: 335 }).catch(() => []);
+    if (!cells.length) return;
+    setSlots([...slotsRef.current.filter(s => !centerIn(s, mon)), ...cells.map(([x, y, w, h]) => ({ x: mon.wx + x, y: mon.wy + y, w, h }))]);
+    setSel(null);
+  };
+
   const applyToOpen = async () => {
     // Open windows (oldest first) fill the slots in order; extra windows are left alone.
     const ordered = [...wins].sort((a, b) => a.pid - b.pid);
@@ -237,136 +233,139 @@ export const RobloxCanvasEditor: FC<{
 
   const selSlot = sel !== null ? slots[sel] : null;
   const selOnThis = selSlot && centerIn(selSlot, mon);
+  const num = (label: string, value: number, set: (v: number) => void) => (
+    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--t2)", minWidth: 0 }}>
+      <span style={{ width: 12 }}>{label}</span>
+      <input type="number" style={numInput} value={Math.round(value)} onChange={e => set(Number(e.target.value))} />
+    </label>
+  );
+  const heading: React.CSSProperties = { fontSize: 11.5, fontWeight: 800, marginBottom: 7 };
 
   return (
-    <div ref={setRootEl}>
-      <p style={{ fontSize: 11.5, color: "var(--t2)", lineHeight: 1.6, margin: "0 0 10px" }}>
-        {readOnly
-          ? previewNote
-          : <>Design where Roblox windows go. Pick a monitor, add slots, then drag them or type their size and position. The canvas is drawn at that monitor's real shape and resolution. Every new Roblox window opens into the first free slot.</>}
-      </p>
+    <div ref={setRootEl} style={{ display: "flex", gap: GAP, alignItems: "flex-start" }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        {monitors.length > 1 && (
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+            {monitors.map((m, i) => (
+              <button key={m.name} title={monLabel(m, i)} className={`btn ${m.name === mon.name ? "btn-primary" : "btn-ghost"}`}
+                onClick={() => { setActiveName(m.name); setSel(null); }}>
+                Monitor {i + 1} ({slots.filter(s => centerIn(s, m)).length})
+              </button>
+            ))}
+          </div>
+        )}
 
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
-        {monitors.map((m, i) => (
-          <button key={m.name} onClick={() => { setActiveName(m.name); setSel(null); }}
-            style={{ ...btn(m.name === mon.name), height: 28 }}>
-            {monLabel(m, i)} · {slots.filter(s => centerIn(s, m)).length} slot(s)
-          </button>
-        ))}
+        <div
+          onPointerDown={() => setSel(null)}
+          style={{ position: "relative", width: cw, height: ch, overflow: "hidden", borderRadius: 12, border: "1px solid var(--border)", background: "var(--bg)" }}
+        >
+          {/* usable area (taskbar excluded) */}
+          <div style={{
+            position: "absolute", left: (mon.wx - mon.x) * scale, top: (mon.wy - mon.y) * scale,
+            width: mon.ww * scale, height: mon.wh * scale, pointerEvents: "none", background: "var(--surface)",
+            backgroundImage: "radial-gradient(var(--g20, var(--g25)) 1px, transparent 1px)",
+            backgroundSize: `${mon.ww * scale / 24}px ${mon.ww * scale / 24}px`,
+          }} />
+          {monWins.map(w => (
+            <div key={w.hwnd} style={{
+              position: "absolute", left: (w.x - mon.x) * scale, top: (w.y - mon.y) * scale,
+              width: w.w * scale, height: w.h * scale, pointerEvents: "none", boxSizing: "border-box",
+              border: "1px dashed var(--t2)", borderRadius: 6, opacity: 0.6,
+            }} />
+          ))}
+          {monSlotIdx.map(i => {
+            const s = slots[i];
+            const active = sel === i;
+            return (
+              <div key={i}
+                onPointerDown={e => down(e, i, { l: false, r: false, t: false, b: false }, true)}
+                onPointerMove={moveEv} onPointerUp={up}
+                style={{
+                  position: "absolute", left: (s.x - mon.x) * scale, top: (s.y - mon.y) * scale,
+                  width: s.w * scale, height: s.h * scale, boxSizing: "border-box", padding: 2, cursor: "move", touchAction: "none", userSelect: "none",
+                }}>
+                <div style={{
+                  width: "100%", height: "100%", borderRadius: 8, overflow: "hidden",
+                  display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+                  background: active ? "var(--accent)" : "var(--surface-2)", color: active ? "var(--accent-text)" : "var(--t1)",
+                  border: `1px solid ${active ? "var(--accent)" : "var(--g25)"}`,
+                }}>
+                  <span style={{ fontSize: 16, fontWeight: 800 }}>{i + 1}</span>
+                  <span style={{ fontSize: 10, opacity: 0.65 }}>{Math.round(s.w)}×{Math.round(s.h)}</span>
+                </div>
+                {handle(i, { l: true, r: false, t: false, b: false }, { left: 0, top: H, bottom: H, width: H }, "ew-resize")}
+                {handle(i, { l: false, r: true, t: false, b: false }, { right: 0, top: H, bottom: H, width: H }, "ew-resize")}
+                {handle(i, { l: false, r: false, t: true, b: false }, { top: 0, left: H, right: H, height: H }, "ns-resize")}
+                {handle(i, { l: false, r: false, t: false, b: true }, { bottom: 0, left: H, right: H, height: H }, "ns-resize")}
+                {handle(i, { l: true, r: false, t: true, b: false }, { left: 0, top: 0, width: H, height: H }, "nwse-resize")}
+                {handle(i, { l: false, r: true, t: true, b: false }, { right: 0, top: 0, width: H, height: H }, "nesw-resize")}
+                {handle(i, { l: true, r: false, t: false, b: true }, { left: 0, bottom: 0, width: H, height: H }, "nesw-resize")}
+                {handle(i, { l: false, r: true, t: false, b: true }, { right: 0, bottom: 0, width: H, height: H }, "nwse-resize")}
+              </div>
+            );
+          })}
+          {monSlotIdx.length === 0 && (
+            <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--t2)", fontSize: 12, pointerEvents: "none" }}>
+              Empty. Fill it with a layout, or add a slot.
+            </div>
+          )}
+        </div>
+        <div className="row-desc" style={{ marginTop: 6 }}>Drag to move, drag an edge to resize. New Roblox windows open into the first free slot.</div>
       </div>
 
-      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-start", justifyContent: "center" }}>
+      <div style={{ width: SIDE_W, flexShrink: 0, display: "flex", flexDirection: "column", gap: 16 }}>
         <div>
-          <div
-            onPointerDown={() => setSel(null)}
-            style={{
-              position: "relative", width: cw, height: ch, overflow: "hidden", borderRadius: 8,
-              border: "2px solid var(--accent)", background: "rgba(0,0,0,.35)", boxSizing: "content-box",
-            }}
-          >
-            {/* usable area (taskbar excluded) */}
-            <div style={{
-              position: "absolute", left: (mon.wx - mon.x) * scale, top: (mon.wy - mon.y) * scale,
-              width: mon.ww * scale, height: mon.wh * scale, pointerEvents: "none",
-              background: "var(--g03)",
-              backgroundImage: "linear-gradient(var(--g05) 1px, transparent 1px), linear-gradient(90deg, var(--g05) 1px, transparent 1px)",
-              backgroundSize: `${mon.ww * scale / 16}px ${mon.ww * scale / 16}px`,
-            }} />
-            {monWins.map((w, i) => (
-              <div key={w.hwnd} style={{
-                position: "absolute", left: (w.x - mon.x) * scale, top: (w.y - mon.y) * scale,
-                width: w.w * scale, height: w.h * scale, pointerEvents: "none", boxSizing: "border-box",
-                border: "1px dashed var(--t2)", background: "rgba(255,255,255,.05)", color: "var(--t2)", fontSize: 9.5, padding: 2, opacity: 0.8,
-              }}>open #{i + 1}</div>
-            ))}
-            {monSlotIdx.map(i => {
-              const s = slots[i];
-              const active = sel === i;
-              return (
-                <div key={i}
-                  onPointerDown={e => down(e, i, { l: false, r: false, t: false, b: false }, true)}
-                  onPointerMove={moveEv} onPointerUp={up}
-                  style={{
-                    position: "absolute", left: (s.x - mon.x) * scale, top: (s.y - mon.y) * scale,
-                    width: s.w * scale, height: s.h * scale, boxSizing: "border-box", cursor: readOnly ? "default" : "move", touchAction: "none",
-                    userSelect: "none", overflow: "hidden", borderRadius: 4, padding: "3px 5px", fontSize: 11, color: "var(--t1)",
-                    background: `color-mix(in srgb, var(--accent) ${active ? 34 : 20}%, var(--bg))`,
-                    border: `${active ? 2 : 1.5}px solid var(--accent)`,
-                  }}>
-                  <div style={{ fontWeight: 600 }}>{readOnly ? `Window ${i + 1}` : `Slot ${i + 1}`}</div>
-                  <div style={{ fontSize: 9.5, color: "var(--t2)" }}>{Math.round(s.w)}×{Math.round(s.h)}</div>
-                  {!readOnly && (<>
-                  {handle(i, { l: true, r: false, t: false, b: false }, { left: 0, top: H, bottom: H, width: H }, "ew-resize")}
-                  {handle(i, { l: false, r: true, t: false, b: false }, { right: 0, top: H, bottom: H, width: H }, "ew-resize")}
-                  {handle(i, { l: false, r: false, t: true, b: false }, { top: 0, left: H, right: H, height: H }, "ns-resize")}
-                  {handle(i, { l: false, r: false, t: false, b: true }, { bottom: 0, left: H, right: H, height: H }, "ns-resize")}
-                  {handle(i, { l: true, r: false, t: true, b: false }, { left: 0, top: 0, width: H, height: H }, "nwse-resize")}
-                  {handle(i, { l: false, r: true, t: true, b: false }, { right: 0, top: 0, width: H, height: H }, "nesw-resize")}
-                  {handle(i, { l: true, r: false, t: false, b: true }, { left: 0, bottom: 0, width: H, height: H }, "nesw-resize")}
-                  {handle(i, { l: false, r: true, t: false, b: true }, { right: 0, bottom: 0, width: H, height: H }, "nwse-resize")}
-                  </>)}
-                </div>
-              );
-            })}
-            {monSlotIdx.length === 0 && (
-              <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--t2)", fontSize: 12, pointerEvents: "none" }}>
-                {readOnly ? "Nothing would be placed on this monitor." : "No slots on this monitor. Click + Add slot to place one."}
-              </div>
-            )}
-          </div>
-          <div style={{ fontSize: 10.5, color: "var(--t2)", marginTop: 6 }}>
-            {mon.w}×{mon.h}{mon.w !== mon.ww || mon.h !== mon.wh ? ` (usable ${mon.ww}×${mon.wh}, the lighter area)` : ""} · drawn at {Math.round(scale * 100)}%
+          <div style={heading}>Start from a layout</div>
+          <div style={{ display: "flex", gap: 6 }}>
+            <Select grow label="Layout" value={fillStyle} onChange={setFillStyle}
+              options={FILLS.map(f => [f, t("style_" + f.replace("-", "_"))] as [string, string])} />
+            <input type="number" min={1} max={20} aria-label="Number of windows" style={{ ...field, width: 52 }} value={fillCount}
+              onChange={e => setFillCount(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} />
+            <button className="btn btn-primary" onClick={fill}>Fill</button>
           </div>
         </div>
 
-        {!readOnly && (
-        <div style={{ flex: "1 1 260px", minWidth: Math.min(260, boxW), display: "flex", flexDirection: "column", gap: 10 }}>
+        <div>
+          <div style={heading}>{selOnThis ? `Slot ${sel! + 1}` : "Slots"}</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <button style={btn(true)} onClick={addSlot}>+ Add slot</button>
-            <button style={btn()} onClick={duplicate} disabled={!selOnThis}>Duplicate</button>
-            <button style={btn(false, true)} onClick={remove} disabled={sel === null}>Delete</button>
+            <button className="btn btn-ghost" onClick={addSlot}>Add</button>
+            <button className="btn btn-ghost" onClick={duplicate} disabled={!selOnThis}>Duplicate</button>
+            <button className="btn btn-ghost" onClick={remove} disabled={sel === null}>Delete</button>
+            <button className="btn btn-ghost" onClick={clearMonitor} disabled={monSlotIdx.length === 0}>Clear</button>
           </div>
-
-          <div style={{ border: "1px solid var(--g07)", borderRadius: 10, padding: 10, background: "var(--g03)" }}>
-            <div style={{ fontSize: 11.5, fontWeight: 600, color: "var(--t1)", marginBottom: 8 }}>
-              {selOnThis ? `Slot ${sel! + 1}` : "Select a slot"}
+          {selOnThis && selSlot && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 8 }}>
+              {num("X", selSlot.x - mon.x, v => patchSel({ x: mon.x + v }))}
+              {num("Y", selSlot.y - mon.y, v => patchSel({ y: mon.y + v }))}
+              {num("W", selSlot.w, v => patchSel({ w: v }))}
+              {num("H", selSlot.h, v => patchSel({ h: v }))}
+              {monitors.length > 1 && (
+                <div style={{ gridColumn: "1 / -1" }}>
+                  <Select label="Monitor" value={mon.name} options={monitors.map((m, i) => [m.name, monLabel(m, i)] as [string, string])}
+                    onChange={name => { const m = monitors.find(x => x.name === name); if (m) moveToMonitor(m); }} />
+                </div>
+              )}
             </div>
-            {selOnThis && selSlot && (
-              <>
-                <div style={{ display: "grid", gridTemplateColumns: "auto 1fr auto 1fr", gap: "6px 8px", alignItems: "center", fontSize: 11.5, color: "var(--t2)" }}>
-                  <span>X</span><input type="number" style={numInput} value={Math.round(selSlot.x - mon.x)} onChange={e => patchSel({ x: mon.x + Number(e.target.value) })} />
-                  <span>Y</span><input type="number" style={numInput} value={Math.round(selSlot.y - mon.y)} onChange={e => patchSel({ y: mon.y + Number(e.target.value) })} />
-                  <span>Width</span><input type="number" style={numInput} value={Math.round(selSlot.w)} onChange={e => patchSel({ w: Number(e.target.value) })} />
-                  <span>Height</span><input type="number" style={numInput} value={Math.round(selSlot.h)} onChange={e => patchSel({ h: Number(e.target.value) })} />
-                </div>
-                {monitors.length > 1 && (
-                  <div style={{ marginTop: 8, fontSize: 11.5, color: "var(--t2)", display: "flex", gap: 8, alignItems: "center" }}>
-                    <span>Monitor</span>
-                    <select value={mon.name} onChange={e => { const t = monitors.find(m => m.name === e.target.value); if (t) moveToMonitor(t); }}
-                      style={{ ...numInput, width: "auto", textAlign: "left", flex: 1 }}>
-                      {monitors.map((m, i) => <option key={m.name} value={m.name}>{monLabel(m, i)}</option>)}
-                    </select>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <button style={btn(true)} onClick={applyToOpen} disabled={wins.length === 0 || slots.length === 0}>Apply to open windows</button>
-            <button style={btn()} onClick={importOpen} disabled={monWins.length === 0}>Use open windows as slots</button>
-            <button style={btn(false, true)} onClick={clearMonitor} disabled={monSlotIdx.length === 0}>Clear this monitor</button>
-          </div>
-          {msg && <div style={{ fontSize: 11.5, color: "var(--accent)" }}>{msg}</div>}
+          )}
         </div>
-        )}
+
+        <div>
+          <div style={heading}>Open windows</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button className="btn btn-ghost" onClick={applyToOpen} disabled={wins.length === 0 || slots.length === 0}>Move into slots</button>
+            <button className="btn btn-ghost" onClick={importOpen} disabled={monWins.length === 0}>Copy positions</button>
+          </div>
+          {msg && <div className="row-desc" style={{ marginTop: 6 }}>{msg}</div>}
+        </div>
+
+        {footer}
       </div>
     </div>
   );
 };
 
-/** Checkbox list of the connected monitors; nothing ticked means the primary monitor. */
-export const MonitorPicker: FC<{ value: string[] | undefined; onChange: (v: string[]) => void; align?: "start" | "end" }> = ({ value, onChange, align = "end" }) => {
+/** The connected monitors drawn in their real shape; click to use one. Nothing picked means the primary. */
+export const MonitorPicker: FC<{ value: string[] | undefined; onChange: (v: string[]) => void }> = ({ value, onChange }) => {
   const [mons, setMons] = useState<Monitor[]>([]);
   useEffect(() => {
     const load = () => invoke<Monitor[]>("get_monitors").then(setMons).catch(() => {});
@@ -381,15 +380,24 @@ export const MonitorPicker: FC<{ value: string[] | undefined; onChange: (v: stri
     const next = cur.includes(m.name) ? cur.filter(n => n !== m.name) : [...cur, m.name];
     onChange(next.length ? next : mons.filter(x => x.primary).map(x => x.name));
   };
+  const big = Math.max(1, ...mons.map(m => Math.max(m.w, m.h)));
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: align === "end" ? "flex-end" : "flex-start" }}>
-      {mons.map((m, i) => (
-        <label key={m.name} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, color: "var(--t1)", cursor: "pointer" }}>
-          <span>{monLabel(m, i)}</span>
-          <input type="checkbox" checked={isOn(m)} onChange={() => toggle(m)} />
-        </label>
-      ))}
-      {mons.length === 0 && <span style={{ fontSize: 11.5, color: "var(--t2)" }}>No monitors found</span>}
+    <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
+      {mons.map((m, i) => {
+        const on = isOn(m);
+        return (
+          <button type="button" key={m.name} aria-pressed={on} title={monLabel(m, i)} onClick={() => toggle(m)}
+            style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 5, background: "none", border: "none", padding: 0, cursor: "pointer" }}>
+            <span style={{
+              width: (m.w / big) * 68, height: (m.h / big) * 68, borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center",
+              fontSize: 15, fontWeight: 800, background: on ? "var(--accent)" : "var(--surface-2)", color: on ? "var(--accent-text)" : "var(--t2)",
+              border: `1px solid ${on ? "var(--accent)" : "var(--g25)"}`,
+            }}>{i + 1}</span>
+            <span style={{ fontSize: 10, fontWeight: 700, color: on ? "var(--t1)" : "var(--t2)" }}>{m.w}×{m.h}</span>
+          </button>
+        );
+      })}
+      {mons.length === 0 && <span className="row-desc">No monitors found</span>}
     </div>
   );
 };

@@ -37,7 +37,7 @@ export default function SecuritySetup({ onDone }: Props) {
   return (
     <div style={{
       position: "fixed", inset: 0, zIndex: 99999,
-      background: "#07080a",
+      background: "#000000",
       display: "flex", flexDirection: "column",
       alignItems: "center", justifyContent: "center",
       overflow: "hidden",
@@ -84,11 +84,11 @@ export default function SecuritySetup({ onDone }: Props) {
             <div style={{ textAlign: "center", marginBottom: 28 }}>
               <div style={{
                 width: 56, height: 56, borderRadius: 16, margin: "0 auto 18px",
-                background: "rgba(167,139,250,0.1)",
-                border: "1px solid rgba(167,139,250,0.25)",
+                background: "color-mix(in srgb, var(--accent) 10%, transparent)",
+                border: "1px solid color-mix(in srgb, var(--accent) 25%, transparent)",
                 display: "flex", alignItems: "center", justifyContent: "center",
               }}>
-                <LockIcon size={24} color="rgba(167,139,250,0.9)" />
+                <LockIcon size={24} color="color-mix(in srgb, var(--accent) 90%, transparent)" />
               </div>
               <h1 style={{ fontSize: 20, fontWeight: 900, color: "#F0F1F6", letterSpacing: "-0.5px", marginBottom: 8 }}>
                 Set your password
@@ -150,7 +150,7 @@ export default function SecuritySetup({ onDone }: Props) {
                 disabled={loading || !password || !confirm}
                 style={{
                   flex: 2, height: 42, borderRadius: 12, border: "none",
-                  background: "var(--accent)", color: "#07080a", fontSize: 12.5, fontWeight: 800,
+                  background: "var(--accent)", color: "var(--accent-text)", fontSize: 12.5, fontWeight: 800,
                   cursor: loading ? "default" : "pointer", opacity: loading ? 0.7 : 1,
                 }}
               >

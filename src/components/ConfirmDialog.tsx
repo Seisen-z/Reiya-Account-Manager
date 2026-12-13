@@ -94,7 +94,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                 style={{
                   padding: "8px 16px", borderRadius: 9, fontSize: 12, fontWeight: 900, border: "none", cursor: "pointer",
                   background: pending.danger ? "var(--red)" : "#FFFFFF",
-                  color: pending.danger ? "#fff" : "#07080a",
+                  color: pending.danger ? "#fff" : "#000000",
                 }}
               >
                 {pending.confirmLabel ?? "OK"}
