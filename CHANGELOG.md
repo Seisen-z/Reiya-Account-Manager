@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.4.2 - 2026-12-14
+
+### Changed
+- FastFlag presets are now grouped as **Low**, **Medium**, **High** and **Renderer**. For lag, start with **Low → Smooth FPS**.
+- Choosing another tier or renderer replaces the one you had applied.
+
+### Removed
+- Presets Roblox ignores because their flags are not on its allowlist, including the FPS unlock and caps. Use **Frame rate limit** on the Performance page instead.
+
+Flags you saved earlier stay in your list. Press **Clear All**, apply a preset and save to start clean.
+
 ## v1.4.1 - 2026-12-13
 
 ### Added

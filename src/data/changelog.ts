@@ -40,6 +40,14 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.4.2", date: "2026-12-14", title: "Cleaner FastFlag presets",
+    changes: [
+      { kind: "improved", text: "FastFlag presets are now grouped as Low, Medium, High and Renderer. For lag, start with Smooth FPS under Low." },
+      { kind: "fixed", text: "Removed presets that did nothing because Roblox ignores their flags. Set your frame rate on the Performance page." },
+      { kind: "improved", text: "Choosing another tier or renderer replaces the one you had applied. To drop old flags, press Clear All, apply a preset and save." },
+    ],
+  },
+  {
     version: "1.4.1", date: "2026-12-13", title: "Live preview fixed",
     changes: [
       { kind: "fixed", text: "The live preview under Running now showed a black box instead of the game." },
