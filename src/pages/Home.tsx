@@ -16,6 +16,7 @@ import {
 } from "../components/Icons";
 import { AccountSidebar } from "../components/AccountSidebar";
 import NowPlaying from "../components/NowPlaying";
+import { LaunchAgain, useLaunchHistory, type LaunchRecord } from "../components/LaunchAgain";
 import { SingleCookieImportModal } from "../components/SingleCookieImportModal";
 import { BulkCookieImportModal } from "../components/BulkCookieImportModal";
 import { ComboImportModal } from "../components/ComboImportModal";
@@ -324,6 +325,8 @@ export default function Home() {
     setToasts(p => [...p, { id, msg, type }]);
     setTimeout(() => setToasts(p => p.filter(t => t.id !== id)), 3200);
   }, []);
+
+  const [launchHistory, pushLaunch] = useLaunchHistory();
 
   // Feature 9: Pinned games — backed by the shared SavedGamesContext so Home
   // and the Utilities page always agree on what's pinned (they used to keep
@@ -1117,7 +1120,7 @@ export default function Home() {
       if (effectivePlaceId && launchGame) {
         pushAccGameHistory(selAccount, launchGame);
       }
-      // Feature 8: Push launch history
+      pushLaunch({ userId: selAccount, username: account.username, placeId: effectivePlaceId || "", gameName: effectiveGameName || "" });
       refreshActivitySoon();
     } catch (e) {
       setLaunchError(String(e));
@@ -1144,6 +1147,7 @@ export default function Home() {
           useBootstrapper,
         });
         if (effectivePlaceId && launchGame) pushAccGameHistory(userId, launchGame);
+        pushLaunch({ userId, username: account.username, placeId: effectivePlaceId || "", gameName: effectiveGameName || "" });
         return null;
       } catch {
         return account.username;
@@ -1181,6 +1185,41 @@ export default function Home() {
         useBootstrapper,
         appMode:        true,
       });
+      pushLaunch({ userId: selAccount, username: account.username, placeId: "", gameName: "" });
+      refreshActivitySoon();
+    } catch (e) {
+      setLaunchError(String(e));
+    }
+  };
+
+  // One click on a "Launch again" chip: same account, same game. The launch bar follows along.
+  const handleLaunchAgain = async (record: LaunchRecord) => {
+    const account = accounts.find(a => a.user_id === record.userId);
+    if (!account || launchingAccounts.has(record.userId)) return;
+    if (account.cookie_status !== "Valid") {
+      showToast("Cookie is not valid. Validate the cookie first.", "error");
+      return;
+    }
+    const privateServer = recentGames.find(g => g.placeId === record.placeId)?.privateServer || account.default_private_server || "";
+    setSelAccount(record.userId);
+    localStorage.setItem("reiya_last_account", String(record.userId));
+    if (record.placeId) {
+      setLaunchPlaceId(record.placeId);
+      localStorage.setItem("reiya_last_place_id", record.placeId);
+      setAccessCode(privateServer);
+    }
+    setLaunchError("");
+    try {
+      await launchAccount({
+        userId:     record.userId,
+        placeId:    record.placeId || null,
+        jobId:      null,
+        accessCode: record.placeId ? privateServer || null : null,
+        gameName:   record.placeId ? record.gameName : "Roblox App",
+        useBootstrapper,
+        appMode:    !record.placeId,
+      });
+      pushLaunch(record);
       refreshActivitySoon();
     } catch (e) {
       setLaunchError(String(e));
@@ -1331,6 +1370,15 @@ export default function Home() {
       <div className="scroll" style={{ flex: 1, padding: "4px 22px 24px", display: "flex", flexDirection: "column", gap: 0 }}>
 
       <NowPlaying />
+
+      <LaunchAgain
+        history={launchHistory}
+        accounts={accounts}
+        activeUserIds={activeUserIds}
+        launchingAccounts={launchingAccounts}
+        thumbs={thumbs}
+        onLaunch={handleLaunchAgain}
+      />
 
       {/* Welcome card for brand-new users */}
       {!initialLoading && accounts.length === 0 && (
@@ -1516,6 +1564,7 @@ export default function Home() {
                   gameName: effectiveGameName,
                   useBootstrapper,
                 });
+                pushLaunch({ userId: acc.user_id, username: acc.username, placeId: effectivePlaceId || "", gameName: effectiveGameName || "" });
               } catch (err) {
                 setLaunchError(String(err));
               }

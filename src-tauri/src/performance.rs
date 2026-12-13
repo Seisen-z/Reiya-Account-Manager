@@ -449,10 +449,10 @@ mod win {
     use std::time::{Duration, Instant};
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     use tauri::Manager;
-    use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, RECT, SIZE};
+    use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, RECT};
     use windows_sys::Win32::Graphics::Dwm::{
-        DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
-        DWM_THUMBNAIL_PROPERTIES, DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
+        DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
+        DWM_THUMBNAIL_PROPERTIES, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectCpuRateControlInformation, SetInformationJobObject,
@@ -471,6 +471,7 @@ mod win {
         KEYEVENTF_SCANCODE, LASTINPUTINFO, MOUSEEVENTF_MOVE, MOUSEINPUT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClientRect,
         EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow,
         IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOMOVE,
         SWP_NOSENDCHANGING, SWP_NOZORDER, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE,
@@ -985,6 +986,17 @@ mod win {
     mod tests {
         use super::*;
 
+        #[test]
+        fn previews_are_letterboxed_and_cut_at_the_edge_of_the_view() {
+            let at = |clip_y, clip_h| PreviewBox { hwnd: 1, x: 100, y: 200, w: 200, h: 100, clip_x: 100, clip_y, clip_w: 200, clip_h };
+            // All visible: a square window sits in the middle of a wide box, whole.
+            assert_eq!(fit_preview(&at(200, 100), (400, 400)), Some(([150, 200, 250, 300], [0, 0, 400, 400])));
+            // Top 40px scrolled away: the picture stays put and only its lower part is drawn.
+            assert_eq!(fit_preview(&at(240, 60), (400, 400)), Some(([150, 240, 250, 300], [0, 160, 400, 400])));
+            assert_eq!(fit_preview(&at(300, 0), (400, 400)), None);
+            assert_eq!(fit_preview(&at(200, 100), (0, 0)), None);
+        }
+
         /// Runs every limit against a harmless child process, then lifts it again.
         #[test]
         fn limits_apply_to_a_real_process_and_lift_again() {
@@ -1029,7 +1041,26 @@ mod win {
     }
 
     #[derive(Deserialize)]
-    pub struct PreviewBox { hwnd: i64, x: i32, y: i32, w: i32, h: i32 }
+    #[serde(rename_all = "camelCase")]
+    pub struct PreviewBox { hwnd: i64, x: i32, y: i32, w: i32, h: i32, clip_x: i32, clip_y: i32, clip_w: i32, clip_h: i32 }
+
+    /// Where a window of `size` goes: letterboxed into the box, then cut to the visible part of it.
+    /// Returns the rectangle to draw into and the part of the window that belongs there.
+    fn fit_preview(b: &PreviewBox, size: (i32, i32)) -> Option<([i32; 4], [i32; 4])> {
+        if size.0 <= 0 || size.1 <= 0 || b.w <= 0 || b.h <= 0 {
+            return None;
+        }
+        let scale = (b.w as f32 / size.0 as f32).min(b.h as f32 / size.1 as f32);
+        let (w, h) = ((size.0 as f32 * scale) as i32, (size.1 as f32 * scale) as i32);
+        let (left, top) = (b.x + (b.w - w) / 2, b.y + (b.h - h) / 2);
+        let dest = [left.max(b.clip_x), top.max(b.clip_y), (left + w).min(b.clip_x + b.clip_w), (top + h).min(b.clip_y + b.clip_h)];
+        if dest[2] <= dest[0] || dest[3] <= dest[1] {
+            return None;
+        }
+        let back = |v: i32| (v as f32 / scale).round() as i32;
+        let source = [back(dest[0] - left), back(dest[1] - top), back(dest[2] - left).min(size.0), back(dest[3] - top).min(size.1)];
+        Some((dest, source))
+    }
 
     /// Live window previews drawn by the Windows compositor (DWM): no screen capture and
     /// no CPU cost. Boxes are in physical pixels of the main window's client area.
@@ -1046,8 +1077,9 @@ mod win {
             if !keep { unsafe { DwmUnregisterThumbnail(*thumbnail) }; }
             keep
         });
+        let windows = roblox_windows();
         for b in &boxes {
-            let Ok(source) = known_window(b.hwnd) else { continue };
+            let Some(source) = windows.iter().map(|(_, h)| *h).find(|h| *h as isize as i64 == b.hwnd) else { continue };
             let thumbnail = match thumbnails.get(&b.hwnd) {
                 Some(&t) => t,
                 None => {
@@ -1057,20 +1089,18 @@ mod win {
                     t
                 }
             };
-            // Letterbox: keep the game's aspect ratio inside the card.
-            let mut size = SIZE { cx: 0, cy: 0 };
-            unsafe { DwmQueryThumbnailSourceSize(thumbnail, &mut size) };
-            let (mut w, mut h) = (b.w, b.h);
-            if size.cx > 0 && size.cy > 0 {
-                let scale = (b.w as f32 / size.cx as f32).min(b.h as f32 / size.cy as f32);
-                (w, h) = ((size.cx as f32 * scale) as i32, (size.cy as f32 * scale) as i32);
-            }
-            let (left, top) = (b.x + (b.w - w) / 2, b.y + (b.h - h) / 2);
+            let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            unsafe { GetClientRect(source, &mut client) };
+            let placed = fit_preview(b, (client.right, client.bottom));
             let mut props: DWM_THUMBNAIL_PROPERTIES = unsafe { std::mem::zeroed() };
-            props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY;
-            props.rcDestination = RECT { left, top, right: left + w, bottom: top + h };
-            props.fVisible = 1;
+            props.dwFlags = DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY;
             props.fSourceClientAreaOnly = 1;
+            if let Some((d, s)) = placed {
+                props.dwFlags |= DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE;
+                props.rcDestination = RECT { left: d[0], top: d[1], right: d[2], bottom: d[3] };
+                props.rcSource = RECT { left: s[0], top: s[1], right: s[2], bottom: s[3] };
+                props.fVisible = 1;
+            }
             unsafe { DwmUpdateThumbnailProperties(thumbnail, &props) };
         }
         Ok(())

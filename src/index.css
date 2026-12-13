@@ -533,3 +533,31 @@ button.row-button:disabled { opacity: .45; cursor: not-allowed; }
 .segmented button.active, .premium-tab.active, .settings-nav-item.active, .settings-nav-sub.active { background: var(--accent); }
 .topbar-tab-label { animation: pill-label .3s ease; }
 @keyframes pill-label { from { opacity: 0; } to { opacity: 1; } }
+
+/* Home: "Launch again" — one row; chips that do not fit whole are cut off, never wrapped. */
+.launch-again { display: flex; flex-wrap: wrap; gap: 8px; height: 46px; overflow: hidden; }
+.launch-chip {
+  display: flex; align-items: center; gap: 10px; height: 46px; width: 208px; padding: 0 10px 0 8px;
+  border: 1px solid var(--g06); border-radius: 99px; background: var(--g02); color: var(--t1);
+  text-align: left; cursor: pointer; font: inherit; transition: background .15s, border-color .15s;
+}
+.launch-chip:hover:not(:disabled) { background: var(--g05); border-color: var(--g15); }
+.launch-chip:disabled { opacity: .45; cursor: default; }
+.launch-chip-faces { position: relative; width: 30px; height: 30px; flex-shrink: 0; }
+.launch-chip-faces > img, .launch-chip-faces > span:first-child {
+  width: 30px; height: 30px; border-radius: 50%; object-fit: cover; background: var(--g08);
+  display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800;
+}
+.launch-chip-faces > .launch-chip-game {
+  position: absolute; right: -4px; bottom: -3px; width: 17px; height: 17px; border-radius: 5px; overflow: hidden;
+  border: 2px solid var(--bg); background: var(--surface-3); display: flex; align-items: center; justify-content: center;
+}
+.launch-chip-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.launch-chip-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.launch-chip-text b { font-size: 11.5px; }
+.launch-chip-text small { font-size: 10px; color: var(--t3); }
+.launch-chip-play {
+  width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+  color: var(--t3); transition: background .15s, color .15s;
+}
+.launch-chip:hover:not(:disabled) .launch-chip-play { background: var(--accent); color: var(--accent-text); }

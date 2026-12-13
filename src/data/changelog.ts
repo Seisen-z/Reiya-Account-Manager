@@ -40,6 +40,14 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.4.1", date: "2026-12-13", title: "Live preview fixed",
+    changes: [
+      { kind: "fixed", text: "The live preview under Running now showed a black box instead of the game." },
+      { kind: "fixed", text: "The preview stays on its card while you scroll, and is cut at the edge instead of disappearing." },
+      { kind: "new", text: "Launch again is back on Home, as one row of your last account and game pairs." },
+    ],
+  },
+  {
     version: "1.4.0", date: "2026-12-13", title: "A new look and lighter farming",
     changes: [
       { kind: "new", text: "Performance tab: three profiles, a recommendation for your PC, and controls for frame rate, graphics, CPU and memory across your accounts." },

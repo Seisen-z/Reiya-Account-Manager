@@ -9,7 +9,8 @@ import { useConfirm } from "./ConfirmDialog";
 
 /**
  * Asks Windows to draw a live thumbnail over each preview box. The compositor paints above the
- * page, so a box is only sent while nothing (menu, dialog, scroll edge) is covering it.
+ * page, so the picture is cut at the edges of the scrolling area and is left out while something
+ * (menu, dialog) covers it. Measured every frame so it stays on its card while scrolling.
  */
 function useLivePreviews(boxes: React.RefObject<Map<number, HTMLElement>>, active: boolean) {
   useEffect(() => {
@@ -21,22 +22,33 @@ function useLivePreviews(boxes: React.RefObject<Map<number, HTMLElement>>, activ
       invoke("performance_previews", { boxes: list }).catch(() => {});
     };
     if (!active) return;
+    let frame = 0;
     const measure = () => {
       const scale = window.devicePixelRatio;
+      const px = (n: number) => Math.round(n * scale);
       const list: object[] = [];
       for (const [hwnd, el] of boxes.current ?? []) {
         const r = el.getBoundingClientRect();
-        const uncovered = [[r.left + 2, r.top + 2], [r.right - 2, r.top + 2], [r.left + 2, r.bottom - 2], [r.right - 2, r.bottom - 2], [r.left + r.width / 2, r.top + r.height / 2]]
+        const view = el.closest(".scroll")?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+        const left = Math.max(r.left, view.left), top = Math.max(r.top, view.top);
+        const right = Math.min(r.right, view.right), bottom = Math.min(r.bottom, view.bottom);
+        // Probe just inside the rounded corners: a point in the cut-off part hits the card behind.
+        const i = (parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0) + 1;
+        if (right - left <= i * 2 || bottom - top <= i * 2) continue;
+        const uncovered = [[left + i, top + i], [right - i, top + i], [left + i, bottom - i], [right - i, bottom - i], [(left + right) / 2, (top + bottom) / 2]]
           .every(([x, y]) => el.contains(document.elementFromPoint(x, y)));
-        if (uncovered && r.width > 0) {
-          list.push({ hwnd, x: Math.round(r.left * scale), y: Math.round(r.top * scale), w: Math.round(r.width * scale), h: Math.round(r.height * scale) });
+        if (uncovered) {
+          list.push({
+            hwnd, x: px(r.left), y: px(r.top), w: px(r.width), h: px(r.height),
+            clipX: px(left), clipY: px(top), clipW: px(right - left), clipH: px(bottom - top),
+          });
         }
       }
       push(list);
+      frame = requestAnimationFrame(measure);
     };
     measure();
-    const id = setInterval(measure, 100);
-    return () => { clearInterval(id); push([]); };
+    return () => { cancelAnimationFrame(frame); push([]); };
   }, [boxes, active]);
 }
 

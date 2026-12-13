@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.4.1 - 2026-12-13
+
+### Added
+- **Launch again** is back on Home, as one row of your last account and game pairs. Accounts that are already running are left out.
+
+### Fixed
+- The live preview under Running now showed a black box instead of the game.
+- The preview stays on its card while you scroll, and is cut at the edge instead of disappearing.
+
 ## v1.4.0 - 2026-12-13
 
 ### Added
