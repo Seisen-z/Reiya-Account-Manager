@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.4.3 - 2026-12-20 - Hotfix: Roblox updates install the newest build
+
+### Fixed
+- **Update Now** on the Bootstrapper page now always installs the newest Roblox build. Before, it could reinstall an older custom version you had picked earlier and lock you to it, so Reiya kept launching the old Roblox after an update.
+- The Bootstrapper page now checks for a new Roblox version as soon as it opens and after every install. It used to say "Up to date" until the next background check.
+
 ## v1.4.2 - 2026-12-14
 
 ### Changed

@@ -247,8 +247,14 @@ export function BootstrapperProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshStatus = async () => {
+    // Show the local state immediately, then compare with Roblox's latest build.
+    // bootstrapper_get_status alone never reports an available update.
     try {
       const s = await invoke<BootstrapperStatus>("bootstrapper_get_status");
+      setStatus(s);
+    } catch {}
+    try {
+      const s = await invoke<BootstrapperStatus>("bootstrapper_check_update", { channel: channelRef.current || null });
       setStatus(s);
     } catch {}
   };

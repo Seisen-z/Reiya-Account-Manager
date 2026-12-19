@@ -225,7 +225,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
               <button onClick={() => checkUpdate()} disabled={checking || installing} className="btn btn-ghost">
                 <RefreshIcon size={12} />{checking ? t("checking") : t("bsp_check_updates")}
               </button>
-              <button onClick={() => startInstall(undefined, undefined, true)} disabled={installing || checking}
+              <button onClick={() => startInstall("", undefined, true)} disabled={installing || checking}
                 title={isInstalled && !needsUpdate ? t("bsp_reinstall_tip") : undefined}
                 className={`btn ${needsUpdate || !isInstalled ? "btn-primary" : "btn-ghost"}`}>
                 <DownloadIcon size={12} />

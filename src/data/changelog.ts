@@ -40,6 +40,13 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.4.3", date: "2026-12-20", title: "Hotfix: Roblox updates install the newest build",
+    changes: [
+      { kind: "fixed", text: "Update Now on the Bootstrapper page now always installs the newest Roblox build. Before, it could reinstall an older version you had picked earlier and lock you to it." },
+      { kind: "fixed", text: "The Bootstrapper page now checks for a new Roblox version when it opens and after every install, instead of saying Up to date until the next background check." },
+    ],
+  },
+  {
     version: "1.4.2", date: "2026-12-14", title: "Cleaner FastFlag presets",
     changes: [
       { kind: "improved", text: "FastFlag presets are now grouped as Low, Medium, High and Renderer. For lag, start with Smooth FPS under Low." },
