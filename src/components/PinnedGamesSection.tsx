@@ -52,10 +52,10 @@ export const PinnedGamesSection: FC<{
         trailing={pageCount > 1 ? (
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <span style={{ color: "var(--muted)", fontSize: 9.5 }}>{page + 1}/{pageCount}</span>
-            <button className="btn btn-ghost" aria-label="Previous pinned games page" disabled={page === 0}
+            <button className="btn btn-ghost" aria-label={t("ui_previous_pinned_games_page")} disabled={page === 0}
               onClick={() => setPage(current => Math.max(0, current - 1))}
               style={{ width: 24, height: 22, padding: 0, opacity: page === 0 ? 0.4 : 1 }}>{"<"}</button>
-            <button className="btn btn-ghost" aria-label="Next pinned games page" disabled={page === pageCount - 1}
+            <button className="btn btn-ghost" aria-label={t("ui_next_pinned_games_page")} disabled={page === pageCount - 1}
               onClick={() => setPage(current => Math.min(pageCount - 1, current + 1))}
               style={{ width: 24, height: 22, padding: 0, opacity: page === pageCount - 1 ? 0.4 : 1 }}>{">"}</button>
           </div>

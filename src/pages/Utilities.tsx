@@ -8,7 +8,7 @@ import { useToast } from "../components/Toast";
 import { useConfirm } from "../components/ConfirmDialog";
 import { GameIcon } from "../components/GameIcon";
 import Tooltip from "../components/ui/Tooltip";
-import { ToggleSwitch } from "./Settings";
+import { ToggleSwitch } from "../components/SettingControls";
 import {
   SearchIcon, LockIcon, XIcon, PinIcon, CopyIcon, CheckIcon,
   TrashIcon, LoaderIcon, RefreshIcon, PlayIcon,
@@ -167,7 +167,7 @@ export default function Utilities() {
           const details = await invoke<RobloxGameResult>("fetch_place_details", { placeId }).catch(() => null);
           setSearchResults(details
             ? [{ placeId: String(details.place_id), name: details.name, creator: details.creator_name, iconUrl: details.icon_url }]
-            : [{ placeId: String(placeId), name: `Place ${placeId}`, creator: "Unknown", iconUrl: "" }]);
+            : [{ placeId: String(placeId), name: `Place ${placeId}`, creator: t("ui_unknown"), iconUrl: "" }]);
         } else {
           const results = await invoke<RobloxGameResult[]>("search_roblox_games", { keyword: q });
           setSearchResults(results.map(g => ({ placeId: String(g.place_id), name: g.name, creator: g.creator_name, iconUrl: g.icon_url })));
@@ -274,7 +274,7 @@ export default function Utilities() {
           {loadingSearch ? <LoaderIcon size={13} style={{ animation: "spin 1s linear infinite" }} /> : <SearchIcon size={13} />}
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder={t("util_search_placeholder")} aria-label={t("util_search_placeholder")} />
           {query && (
-            <button onClick={() => setQuery("")} aria-label="Clear search" style={{ border: "none", background: "transparent", color: "var(--t3)", cursor: "pointer", display: "flex", padding: 0 }}>
+            <button onClick={() => setQuery("")} aria-label={t("ui_clear_search")} style={{ border: "none", background: "transparent", color: "var(--t3)", cursor: "pointer", display: "flex", padding: 0 }}>
               <XIcon size={12} />
             </button>
           )}

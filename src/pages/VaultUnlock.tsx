@@ -1,3 +1,4 @@
+import { useLanguage } from "../context/LanguageContext";
 import { useState, useRef, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { LockIcon } from "../components/Icons";
@@ -7,6 +8,7 @@ interface Props {
 }
 
 export default function VaultUnlock({ onUnlocked }: Props) {
+  const { t } = useLanguage();
   const [password, setPassword] = useState("");
   const [error, setError]       = useState("");
   const [loading, setLoading]   = useState(false);
@@ -27,7 +29,7 @@ export default function VaultUnlock({ onUnlocked }: Props) {
         onUnlocked();
       } else {
         setPassword("");
-        setError("Incorrect password");
+        setError(t("ui_incorrect_password"));
         setShaking(true);
         setTimeout(() => setShaking(false), 400);
         inputRef.current?.focus();
@@ -71,9 +73,9 @@ export default function VaultUnlock({ onUnlocked }: Props) {
         <>
           <div style={{ textAlign: "center" }}>
             <div style={{ fontSize: 20, fontWeight: 900, color: "var(--t1)", marginBottom: 6 }}>
-              Data Locked
+              {t("ui_data_locked")}
             </div>
-            <div style={{ fontSize: 12, color: "var(--t3)" }}>Enter your password to unlock your accounts</div>
+            <div style={{ fontSize: 12, color: "var(--t3)" }}>{t("ui_enter_your_password_to_unlock_your")}</div>
           </div>
 
           <div style={{ width: "100%", maxWidth: 300, animation: shaking ? "lock-shake 0.4s ease" : "none" }}>
@@ -84,7 +86,7 @@ export default function VaultUnlock({ onUnlocked }: Props) {
               value={password}
               onChange={e => { setPassword(e.target.value); setError(""); }}
               onKeyDown={e => { if (e.key === "Enter") submit(); }}
-              placeholder="Password"
+              placeholder={t("ui_password")}
               disabled={loading}
               style={{
                 width: "100%", height: 42, padding: "0 14px", borderRadius: 12, outline: "none",
@@ -105,7 +107,7 @@ export default function VaultUnlock({ onUnlocked }: Props) {
               cursor: loading ? "default" : "pointer", opacity: loading ? 0.7 : 1,
             }}
           >
-            {loading ? "Unlocking..." : "Unlock"}
+            {loading ? t("checking") : t("ui_unlock")}
           </button>
 
           <button
@@ -115,18 +117,18 @@ export default function VaultUnlock({ onUnlocked }: Props) {
               fontSize: 11, fontWeight: 600, cursor: "pointer", textDecoration: "underline",
             }}
           >
-            Forgot password?
+            {t("ui_forgot_password")}
           </button>
         </>
       ) : (
         <>
           <div style={{ textAlign: "center", maxWidth: 320 }}>
             <div style={{ fontSize: 18, fontWeight: 900, color: "var(--t1)", marginBottom: 8 }}>
-              Reset data lock
+              {t("ui_delete_reset")}
             </div>
             <div style={{ fontSize: 11.5, color: "var(--t3)", lineHeight: 1.6, marginBottom: 4 }}>
-              Your password can't be recovered. Resetting will <b style={{ color: "var(--red)" }}>permanently delete all saved accounts</b> on this device — there's no way to get them back without the password.
-            </div>
+              {t("ui_your_password_cant_be_recovered_resetting")}
+              </div>
           </div>
 
           <div style={{ width: "100%", maxWidth: 300 }}>
@@ -136,7 +138,7 @@ export default function VaultUnlock({ onUnlocked }: Props) {
               autoComplete="off"
               value={resetText}
               onChange={e => setResetText(e.target.value)}
-              placeholder='Type "DELETE" to confirm'
+              placeholder={t("ui_type_delete_to_confirm")}
               disabled={resetting}
               style={{
                 width: "100%", height: 40, padding: "0 14px", borderRadius: 12, outline: "none",
@@ -157,7 +159,7 @@ export default function VaultUnlock({ onUnlocked }: Props) {
                 background: "transparent", color: "var(--t2)", fontSize: 12, fontWeight: 700, cursor: "pointer",
               }}
             >
-              Cancel
+              {t("cancel")}
             </button>
             <button
               onClick={doReset}
@@ -169,7 +171,7 @@ export default function VaultUnlock({ onUnlocked }: Props) {
                 opacity: resetText === "DELETE" ? 1 : 0.5,
               }}
             >
-              {resetting ? "Resetting..." : "Delete & Reset"}
+              {resetting ? t("saving") : t("ui_delete_reset")}
             </button>
           </div>
         </>

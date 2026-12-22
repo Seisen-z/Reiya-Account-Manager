@@ -38,8 +38,8 @@ export const PlayStatsModal: FC<{
       <div>
         <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: "-0.8px", lineHeight: 1.1 }}>{data.totalPlayTime}</div>
         <div className="row-desc">
-          {data.totalSessions >= HISTORY_LIMIT ? `Played in your last ${HISTORY_LIMIT} sessions` : `Played in ${data.totalSessions} ${data.totalSessions === 1 ? t("session") : t("sessions_plural")}`}
-          {data.totalSessions > 0 && ` · most on ${data.topAccount}`}
+          {data.totalSessions >= HISTORY_LIMIT ? t("ui_your_last_sessions").replace("{1}", String(HISTORY_LIMIT)) : `${data.totalSessions} ${data.totalSessions === 1 ? t("session") : t("sessions_plural")}`}
+          {data.totalSessions > 0 && ` · ${t("ui_most_played").replace("{1}", String(data.topAccount))}`}
         </div>
       </div>
 

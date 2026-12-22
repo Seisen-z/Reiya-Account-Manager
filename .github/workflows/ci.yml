@@ -22,6 +22,8 @@ jobs:
           node-version: '20'
           cache: npm
       - run: npm ci
+      - name: Every text is translated
+        run: npm run check:i18n
       - name: Type-check and build
         run: npm run build
       - name: Audit shipped dependencies

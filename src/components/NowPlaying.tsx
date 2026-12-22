@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useNavigate } from "react-router-dom";
-import { LuEye, LuMinimize2, LuStar, LuX } from "react-icons/lu";
+import { LuEye, LuMinimize2, LuRotateCw, LuStar, LuX } from "react-icons/lu";
 import { usePerformance, useStatus, type Client } from "../lib/performance";
-import { ToggleSwitch } from "../pages/Settings";
+import { ToggleSwitch } from "./SettingControls";
 import { useToast } from "./Toast";
 import { useConfirm } from "./ConfirmDialog";
+import { useLanguage } from "../context/LanguageContext";
+import { rejoinAccount } from "../lib/useAccountLauncher";
+import { explainLaunchError } from "../lib/launchErrors";
 
 /**
  * Asks Windows to draw a live thumbnail over each preview box. The compositor paints above the
@@ -56,12 +59,15 @@ const stat: React.CSSProperties = { fontSize: 11.5, color: "var(--t2)", fontWeig
 const num: React.CSSProperties = { color: "var(--t1)", fontWeight: 800 };
 const action: React.CSSProperties = { display: "flex", alignItems: "center", gap: 5, padding: "5px 11px", fontSize: 11.5, borderRadius: 99 };
 
+const iconAction: React.CSSProperties = { ...action, padding: "7px 8px" };
+
 const age = (start: string | null) => {
   const minutes = start ? Math.max(0, Math.floor((Date.now() - new Date(start).getTime()) / 60000)) : 0;
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 };
 
 export default function NowPlaying() {
+  const { t } = useLanguage();
   const status = useStatus();
   const toast = useToast();
   const confirmDialog = useConfirm();
@@ -81,33 +87,45 @@ export default function NowPlaying() {
   const windowAction = (hwnd: number, name: "show" | "minimize") =>
     invoke("performance_window", { hwnd, action: name }).catch(e => toast.error(String(e)));
   const close = async (c: Client) => {
-    if (await confirmDialog({ title: `Close ${c.username ?? "this account"}?`, confirmLabel: "Close", danger: true })) {
+    if (await confirmDialog({ title: t("np_close_title").replace("{name}", c.username ?? "Roblox"), confirmLabel: t("close_btn"), danger: true })) {
       invoke("kill_session", { pid: c.pid }).catch(e => toast.error(String(e)));
     }
   };
 
+  const rejoin = async (c: Client) => {
+    if (c.userId == null) return;
+    const title = t("np_rejoin_title").replace("{name}", c.username ?? "Roblox").replace("{game}", c.gameName ?? "Roblox");
+    if (await confirmDialog({ title, message: t("np_rejoin_body"), confirmLabel: t("np_rejoin") })) {
+      toast.info(t("np_rejoining").replace("{name}", c.username ?? "Roblox"));
+      rejoinAccount(c.pid, c.userId).catch(e => toast.error(explainLaunchError(String(e), t).text));
+    }
+  };
+
   const limits = (c: Client) => [
-    c.cpuCap != null && `Limited to ${c.cpuCap}% CPU`,
-    c.eco && "Low priority",
+    c.cpuCap != null && t("np_limited").replace("{n}", String(c.cpuCap)),
+    c.eco && t("np_low_priority"),
     c.limitError,
   ].filter(Boolean).join(" · ");
 
   const buttons = (c: Client) => (
-    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-      <button className="btn btn-ghost" style={action} onClick={() => windowAction(c.hwnd, "show")}><LuEye size={12} /> Focus</button>
-      <button className="btn btn-ghost" style={action} onClick={() => windowAction(c.hwnd, "minimize")}><LuMinimize2 size={12} /> Hide</button>
+    <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+      <button className="btn btn-ghost" style={action} onClick={() => windowAction(c.hwnd, "show")}><LuEye size={12} /> {t("np_focus")}</button>
+      <button className="btn btn-ghost" style={action} onClick={() => windowAction(c.hwnd, "minimize")}><LuMinimize2 size={12} /> {t("np_hide")}</button>
       {c.userId != null && (
-        <button className="btn btn-ghost" style={action} title={c.main ? "Stop using as MAIN" : "Use as MAIN (never slowed)"}
+        <button className="btn btn-ghost" style={iconAction} title={t("np_rejoin_tip")} aria-label={t("np_rejoin")} onClick={() => rejoin(c)}><LuRotateCw size={12} /></button>
+      )}
+      {c.userId != null && (
+        <button className="btn btn-ghost" style={iconAction} title={t(c.main ? "np_main_stop" : "np_main_use")} aria-label={t(c.main ? "np_main_stop" : "np_main_use")}
           onClick={() => update({ mainUserId: perf.mainUserId === c.userId ? null : c.userId })}>
           <LuStar size={12} fill={perf.mainUserId === c.userId ? "currentColor" : "none"} />
         </button>
       )}
-      <button className="btn btn-ghost" style={action} title="Close this account" onClick={() => close(c)}><LuX size={12} /></button>
+      <button className="btn btn-ghost" style={iconAction} title={t("np_close")} aria-label={t("np_close")} onClick={() => close(c)}><LuX size={12} /></button>
     </div>
   );
 
   const closeAll = async () => {
-    if (await confirmDialog({ title: `Close all ${clients.length} accounts?`, confirmLabel: "Close all", danger: true })) {
+    if (await confirmDialog({ title: t("np_close_all_title").replace("{n}", String(clients.length)), confirmLabel: t("np_close_all"), danger: true })) {
       await invoke("kill_all_sessions").catch(e => toast.error(String(e)));
     }
   };
@@ -132,24 +150,24 @@ export default function NowPlaying() {
   );
 
   return (
-    <section style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 26, flexShrink: 0 }} aria-label="Running accounts">
+    <section style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 26, flexShrink: 0 }} aria-label={t("np_title")}>
       <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-        <h2 style={{ fontSize: 17, fontWeight: 800 }}>Running now · {clients.length}</h2>
+        <h2 style={{ fontSize: 17, fontWeight: 800 }}>{t("np_title")} · {clients.length}</h2>
         <span style={stat}>CPU <b style={num}>{status.cpu.toFixed(0)}%</b></span>
         <span style={stat}>RAM <b style={num}>{status.memoryPercent.toFixed(0)}%</b></span>
         <div style={{ flex: 1 }} />
         <label style={{ display: "flex", alignItems: "center", gap: 8, ...stat }}>
-          Stay connected <ToggleSwitch value={perf.antiAfk} onChange={v => update({ antiAfk: v })} />
+          {t("np_stay_connected")} <ToggleSwitch value={perf.antiAfk} onChange={v => update({ antiAfk: v })} />
         </label>
         <div className="segmented">
-          <button className={detailed ? "active" : ""} onClick={() => view(true)}>Cards</button>
-          <button className={detailed ? "" : "active"} onClick={() => view(false)}>List</button>
+          <button className={detailed ? "active" : ""} onClick={() => view(true)}>{t("np_cards")}</button>
+          <button className={detailed ? "" : "active"} onClick={() => view(false)}>{t("np_list")}</button>
         </div>
-        <button className="btn btn-ghost" style={action} onClick={() => clients.forEach(c => windowAction(c.hwnd, "minimize"))}>Hide all</button>
-        <button className="btn btn-ghost" style={action} onClick={closeAll}>Close all</button>
-        <button className="btn btn-ghost" style={action} onClick={() => navigate("/performance")}>Performance</button>
+        <button className="btn btn-ghost" style={action} onClick={() => clients.forEach(c => windowAction(c.hwnd, "minimize"))}>{t("np_hide_all")}</button>
+        <button className="btn btn-ghost" style={action} onClick={closeAll}>{t("np_close_all")}</button>
+        <button className="btn btn-ghost" style={action} onClick={() => navigate("/performance")}>{t("performance")}</button>
       </div>
-      {status.tunerNote && <div className="row-desc" style={{ marginTop: -4 }}>Auto balance: {status.tunerNote}</div>}
+      {status.tunerNote && <div className="row-desc" style={{ marginTop: -4 }}>{t("np_auto_balance")}: {status.tunerNote}</div>}
 
       {detailed ? (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 12 }}>
@@ -159,7 +177,7 @@ export default function NowPlaying() {
                 ref={el => { if (el && !c.minimized) boxes.current.set(c.hwnd, el); else boxes.current.delete(c.hwnd); }}
                 style={{ aspectRatio: "16 / 10", borderRadius: 8, background: "#000", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--t3)", fontSize: 11.5 }}
               >
-                {c.minimized ? "Hidden" : ""}
+                {c.minimized ? t("np_hidden") : ""}
               </div>
               {name(c)}
               {limits(c) && <div style={stat}>{limits(c)}</div>}

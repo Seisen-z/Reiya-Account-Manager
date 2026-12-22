@@ -15,7 +15,7 @@ interface LaunchProgressErrorEvent {
 
 export default function LaunchProgress() {
   const { t } = useLanguage();
-  const [status, setStatus] = useState("Initializing launcher...");
+  const [status, setStatus] = useState(t("initializing_launcher"));
   const [percent, setPercent] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
@@ -234,7 +234,7 @@ export default function LaunchProgress() {
             e.currentTarget.style.background = error ? "rgba(239,68,68,0.1)" : "var(--surface-2)";
           }}
         >
-          {error ? "Dismiss" : t("cancel")}
+          {error ? t("dismiss") : t("cancel")}
         </button>
       </div>
 

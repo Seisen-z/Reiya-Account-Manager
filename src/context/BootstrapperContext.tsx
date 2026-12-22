@@ -1,3 +1,4 @@
+import { useLanguage } from "../context/LanguageContext";
 import { createContext, useContext, useState, useEffect, useRef, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -94,6 +95,7 @@ export function useBootstrapper() {
 
 // ── Provider ──────────────────────────────────────────────────────────────────
 export function BootstrapperProvider({ children }: { children: ReactNode }) {
+  const { t } = useLanguage();
   const [status, setStatus]             = useState<BootstrapperStatus | null>(null);
   const [progress, setProgress]         = useState<BootstrapperProgress | null>(null);
   const [installing, setInstalling]     = useState(false);
@@ -306,7 +308,7 @@ export function BootstrapperProvider({ children }: { children: ReactNode }) {
       await invoke("set_launcher_preference", { kind });
       setPreferredLauncher(kind);
     } catch (e) {
-      setError(`Failed to set preference: ${e}`);
+      setError(t("ui_failed_to_set_preference").replace("{1}", String(e)));
     }
   };
 
@@ -315,7 +317,7 @@ export function BootstrapperProvider({ children }: { children: ReactNode }) {
       await invoke("set_auto_update_preference", { enabled });
       setAutoUpdate(enabled);
     } catch (e) {
-      setError(`Failed to set auto-update preference: ${e}`);
+      setError(t("ui_failed_to_set_auto_update_preference").replace("{1}", String(e)));
     }
   };
 
@@ -325,7 +327,7 @@ export function BootstrapperProvider({ children }: { children: ReactNode }) {
       const versions = await invoke<RobloxDeployVersion[]>("get_roblox_deploy_history");
       setDeployVersions(versions);
     } catch (e) {
-      setError(`Failed to load version history: ${e}`);
+      setError(t("ui_failed_to_load_version_history").replace("{1}", String(e)));
     } finally {
       setLoadingVersions(false);
     }
@@ -337,7 +339,7 @@ export function BootstrapperProvider({ children }: { children: ReactNode }) {
       const versions = await invoke<InstalledRobloxVersion[]>("list_installed_roblox_versions");
       setInstalledVersions(versions);
     } catch (e) {
-      setError(`Failed to list installed versions: ${e}`);
+      setError(t("ui_failed_to_list_installed_versions").replace("{1}", String(e)));
     } finally {
       setLoadingInstalledVersions(false);
     }
@@ -346,11 +348,11 @@ export function BootstrapperProvider({ children }: { children: ReactNode }) {
   const useInstalledVersion = async (versionHash: string) => {
     try {
       await invoke("use_installed_roblox_version", { versionHash });
-      setSuccessMsg(`Switched to installed version ${versionHash}`);
+      setSuccessMsg(t("ui_switched_to_installed_version").replace("{1}", String(versionHash)));
       await refreshStatus();
       await loadInstalledVersions();
     } catch (e) {
-      setError(`Failed to switch version: ${e}`);
+      setError(t("ui_failed_to_switch_version").replace("{1}", String(e)));
     }
   };
 

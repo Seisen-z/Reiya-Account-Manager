@@ -1,3 +1,4 @@
+import { useLanguage } from "../context/LanguageContext";
 import { FC } from "react";
 import { HomeModal } from "../pages/Home";
 
@@ -9,18 +10,19 @@ export const SavePasswordPromptModal: FC<{
   onSubmit: () => void;
   onSubmitEnter: () => void;
 }> = ({ prompt, savePasswordInput, setSavePasswordInput, onClose, onSubmit, onSubmitEnter }) => {
+  const { t } = useLanguage();
   if (!prompt) return null;
   return (
-    <HomeModal title="Save Password?" onClose={onClose}>
+    <HomeModal title={t("ui_save_password")} onClose={onClose}>
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <div style={{ fontSize: 11.5, color: "var(--t2)", lineHeight: 1.5 }}>
-          <span style={{ fontWeight: 800, color: "var(--t1)" }}>@{prompt.username}</span> was added successfully.
+          <span style={{ fontWeight: 800, color: "var(--t1)" }}>@{prompt.username}</span> {t("ui_was_added_successfully")}
           <br />
-          Enter the password you used so it can be copied later from the account menu.
+          {t("ui_enter_the_password_you_used_so")}
         </div>
         <input
           type="password"
-          placeholder="Password (optional)"
+          placeholder={t("ui_password")}
           value={savePasswordInput}
           onChange={e => setSavePasswordInput(e.target.value)}
           onKeyDown={e => {
@@ -37,11 +39,11 @@ export const SavePasswordPromptModal: FC<{
           <button
             onClick={onSubmit}
             className="btn" style={{ flex: 1, background: "#FFFFFF", color: "#000", fontWeight: 800, fontSize: 11 }}>
-            Save
+            {t("save")}
           </button>
           <button onClick={onClose}
             className="btn btn-ghost" style={{ flex: 1, fontSize: 11 }}>
-            Skip
+            {t("ob_skip")}
           </button>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useLanguage } from "../context/LanguageContext";
 import { AlertTriangleIcon } from "./Icons";
 
 export interface ConfirmOptions {
@@ -8,6 +9,8 @@ export interface ConfirmOptions {
   cancelLabel?: string;
   /** Red confirm button for destructive actions (remove, kill, delete). */
   danger?: boolean;
+  /** Only informs: shows no cancel button. */
+  notice?: boolean;
 }
 
 type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
@@ -25,6 +28,7 @@ export function useConfirm(): ConfirmFn {
 }
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const { t } = useLanguage();
   const [pending, setPending] = useState<(ConfirmOptions & { resolve: (v: boolean) => void }) | null>(null);
   const confirmBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -80,13 +84,13 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               </div>
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button
+              {!pending.notice && <button
                 onClick={() => close(false)}
                 className="btn btn-ghost"
                 style={{ padding: "8px 14px", borderRadius: 9, fontSize: 12, fontWeight: 800 }}
               >
-                {pending.cancelLabel ?? "Cancel"}
-              </button>
+                {pending.cancelLabel ?? t("cancel")}
+              </button>}
               <button
                 ref={confirmBtnRef}
                 onClick={() => close(true)}

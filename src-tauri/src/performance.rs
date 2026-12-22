@@ -922,7 +922,7 @@ mod win {
 
         /// Close a client that stayed over the memory limit and rejoin its game.
         fn restart_oversized(&mut self, app: &tauri::AppHandle, system: &System, clients: &[(Client, HWND, String)]) {
-            for (client, _, place_id) in clients {
+            for (client, _, _) in clients {
                 let Some(user_id) = client.user_id else { continue };
                 let over = self.tracked.get(&client.pid).is_some_and(|t| t.over_memory >= 5);
                 let recent = self.restarted.get(&user_id).is_some_and(|t| t.elapsed() < Duration::from_secs(600));
@@ -930,19 +930,18 @@ mod win {
                     continue;
                 }
                 let Some(process) = system.process(Pid::from_u32(client.pid)) else { continue };
-                if !process.kill() {
+                let info = app.state::<super::super::SessionTracker>().0.lock().unwrap_or_else(|e| e.into_inner())
+                    .values().find(|(_, info)| info.user_id == user_id).map(|(_, info)| info.clone());
+                let Some(info) = info else { continue };
+                if !super::super::sessions::close_process(process) {
                     continue;
                 }
                 self.restarted.insert(user_id, Instant::now());
-                let (app, place, game) = (app.clone(), place_id.clone(), client.game_name.clone());
+                let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(Duration::from_secs(5)).await;
-                    let bootstrapper = super::super::read_bool_setting("UseBootstrapperLaunch", true);
-                    let app_mode = place.is_empty();
-                    if let Err(e) = super::super::launch_account(
-                        user_id, (!app_mode).then_some(place), None, None, game, bootstrapper, None,
-                        app.state(), app.state(), app.clone(),
-                    ).await {
+                    // Same place and private server as before.
+                    if let Err(e) = super::super::sessions::relaunch(&app, &info).await {
                         eprintln!("[WARN performance] Relaunch after high memory failed: {e}");
                     }
                 });
@@ -959,7 +958,7 @@ mod win {
                 .filter(|(c, _, _)| !c.main)
                 .min_by_key(|(c, _, _)| self.tracked.get(&c.pid).map(|t| t.seen.elapsed()).unwrap_or(Duration::MAX));
             if let Some(process) = newest.and_then(|(c, _, _)| system.process(Pid::from_u32(c.pid))) {
-                process.kill();
+                super::super::sessions::close_process(process);
                 self.last_close = Some(Instant::now());
                 self.full_ticks = 0;
             }

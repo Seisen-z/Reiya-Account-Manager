@@ -575,7 +575,7 @@ function GeneratingCard({ row, total }: { row: AccountRow; total: number }) {
       <div style={{ height: 3, borderRadius: 2, background: "var(--border)", margin: "18px auto 18px", maxWidth: 320, overflow: "hidden" }}>
         <div style={{ height: "100%", width: `${pct}%`, background: accent, transition: "width 0.5s ease" }} />
       </div>
-      <div style={{ display: "inline-flex", flexDirection: "column", gap: 10, textAlign: "left" }}>
+      <div style={{ display: "inline-flex", flexDirection: "column", gap: 10, textAlign: "start" }}>
         {GEN_STEPS.map((st, i) => {
           const done = i < current, active = i === current;
           return (
@@ -626,7 +626,7 @@ function FailedCard({ row, onRetry }: { row: AccountRow; onRetry: () => void }) 
         Couldn't create <span style={{ color: red }}>{row.username && row.username !== "..." ? row.username : "the account"}</span>
       </div>
       <div style={{ fontSize: 12.5, color: "var(--t2)", margin: "8px auto 18px", maxWidth: 420 }}>{row.status}</div>
-      <div style={{ display: "inline-flex", flexDirection: "column", gap: 10, textAlign: "left" }}>
+      <div style={{ display: "inline-flex", flexDirection: "column", gap: 10, textAlign: "start" }}>
         {GEN_STEPS.map((st, i) => {
           const done = i < current, failedHere = i === current;
           return (
@@ -946,7 +946,7 @@ export default function AccountGenerator() {
             }}>
               <div style={{
                 width: 190, padding: 12, borderRadius: 12, border: "1px solid rgba(248,113,113,0.25)",
-                background: "var(--surface-2)", marginBottom: 10, textAlign: "left",
+                background: "var(--surface-2)", marginBottom: 10, textAlign: "start",
               }}>
                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                   <div style={{ width: 30, height: 30, borderRadius: 15, background: "var(--border)" }} />

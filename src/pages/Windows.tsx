@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useLanguage } from "../context/LanguageContext";
 import { RobloxCanvasEditor, MonitorPicker, type Monitor, type Slot } from "../components/RobloxCanvasEditor";
 import { NumberBox, Row, Segmented, Select } from "../components/Rows";
 import { useToast } from "../components/Toast";
 import { usePerformance, useStatus } from "../lib/performance";
-import { ToggleSwitch } from "./Settings";
+import { ToggleSwitch } from "../components/SettingControls";
+import { createSettingsSaver } from "../lib/settings";
 
 const DEFAULTS = {
   FreeResizeRoblox: true,
@@ -58,8 +59,7 @@ export default function WindowsPage() {
   const [perf, updatePerf] = usePerformance(toast.error);
   const status = useStatus(1500);
   const [s, setS] = useState<typeof DEFAULTS | null>(null);
-  const full = useRef<any>({});          // the whole settings file; we only change our keys
-  const timer = useRef<number | undefined>(undefined);
+  const [saver] = useState(() => createSettingsSaver(300, e => { if (e) toast.error(e); }));
   const [sample, setSample] = useState(4);
   const [monitors, setMonitors] = useState<Monitor[]>([]);
   const [openWindows, setOpenWindows] = useState<number[]>([]);
@@ -69,7 +69,6 @@ export default function WindowsPage() {
 
   useEffect(() => {
     invoke<any>("get_settings").then(data => {
-      full.current = data ?? {};
       const mine = Object.fromEntries(Object.keys(DEFAULTS).filter(k => data?.[k] !== undefined).map(k => [k, data[k]]));
       setS({ ...DEFAULTS, ...mine });
     }).catch(() => setS({ ...DEFAULTS }));
@@ -86,13 +85,9 @@ export default function WindowsPage() {
 
   const update = useCallback((key: keyof typeof DEFAULTS, value: any) => {
     setS(prev => (prev ? { ...prev, [key]: value } : prev));
-    full.current = { ...full.current, [key]: value };
-    if (timer.current) window.clearTimeout(timer.current);
-    // Send the whole file so other settings are never reset.
-    timer.current = window.setTimeout(() => {
-      invoke("save_settings", { settings: full.current }).catch(e => toast.error(String(e)));
-    }, 300);
-  }, [toast]);
+    saver.set(key, value);
+  }, [saver]);
+  useEffect(() => () => { void saver.flush(); }, [saver]);
 
   const main = perf?.mainUserId ?? null;
   const clients = status?.clients ?? [];
@@ -120,7 +115,7 @@ export default function WindowsPage() {
   const spotName = (i: number) => openWindows.length ? clients.find(c => c.hwnd === sorted[i])?.username : undefined;
 
   const arrange = () => {
-    if (!openWindows.length) return toast.error("No Roblox windows are open.");
+    if (!openWindows.length) return toast.error(t("ui_no_roblox_windows_are_open"));
     invoke("rbx_sort_now").catch(e => toast.error(String(e)));
   };
 
@@ -130,7 +125,7 @@ export default function WindowsPage() {
         <div>
           <h1 style={{ fontSize: 24, fontWeight: 800, letterSpacing: "-0.5px" }}>{t("windows")}</h1>
           <p style={{ fontSize: 12, color: "var(--t2)", marginTop: 6 }}>
-            {openWindows.length ? `${openWindows.length} Roblox ${openWindows.length === 1 ? "window" : "windows"} open` : "No Roblox windows open"}
+            {openWindows.length ? t("ui_roblox_windows_open").replace("{1}", String(openWindows.length)) : t("ui_no_roblox_windows_are_open")}
           </p>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
@@ -139,7 +134,7 @@ export default function WindowsPage() {
             {t("auto_sort_roblox")}
             <ToggleSwitch value={s.AutoSortRoblox} onChange={v => update("AutoSortRoblox", v)} />
           </label>
-          <button className="btn btn-primary" onClick={arrange}>Arrange now</button>
+          <button className="btn btn-primary" onClick={arrange}>{t("ui_arrange_now")}</button>
         </div>
       </div>
 
@@ -147,7 +142,7 @@ export default function WindowsPage() {
         <RobloxCanvasEditor layout={s.RobloxLayout} onSaveLayout={slots => update("RobloxLayout", slots)}
           footer={
             <div className="settings-group dense">
-              <Row title="Smaller windows">
+              <Row title={t("ui_smaller_windows")}>
                 <ToggleSwitch value={s.FreeResizeRoblox} onChange={v => update("FreeResizeRoblox", v)} />
               </Row>
             </div>
@@ -164,8 +159,8 @@ export default function WindowsPage() {
             </div>
           </section>
 
-          <section aria-label="Preview" style={{ minWidth: 0 }}>
-            <h2 style={{ fontSize: 11.5, fontWeight: 800, marginBottom: 8 }}>Preview</h2>
+          <section aria-label={t("ui_preview")} style={{ minWidth: 0 }}>
+            <h2 style={{ fontSize: 11.5, fontWeight: 800, marginBottom: 8 }}>{t("ui_preview")}</h2>
             <div style={{ display: "flex", gap: 10, alignItems: "flex-start", justifyContent: "center" }}>
               {targets.map(m => (
                 <div key={m.name} style={{ flex: m.ww, minWidth: 0, maxWidth: `calc(max(320px, 100vh - 250px) * ${m.ww / m.wh})` }}>
@@ -189,24 +184,24 @@ export default function WindowsPage() {
               ))}
             </div>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 14, marginTop: 8 }}>
-              <span className="row-desc">{openWindows.length ? "Where your open windows go." : "Sample preview."}</span>
-              {!openWindows.length && <NumberBox value={sample} min={1} max={50} unit="windows" onCommit={setSample} />}
+              <span className="row-desc">{openWindows.length ? t("ui_where_your_open_windows_go") : t("ui_sample_preview")}</span>
+              {!openWindows.length && <NumberBox value={sample} min={1} max={50} unit={t("ui_unit_windows")} onCommit={setSample} />}
             </div>
           </section>
 
           <div className="settings-group dense">
-            <Row title="Fill gap on close">
+            <Row title={t("ui_fill_gap_on_close")}>
               <ToggleSwitch value={s.AutoSortRefit} onChange={v => update("AutoSortRefit", v)} />
             </Row>
-            <Row title="Leave MAIN alone">
+            <Row title={t("ui_leave_main_alone")}>
               <ToggleSwitch value={s.AutoSortSkipMain} onChange={v => update("AutoSortSkipMain", v)} />
             </Row>
-            <Row title="MAIN account">
-              <Select label="MAIN account" width={150} value={main == null ? "" : String(main)}
+            <Row title={t("ui_main_account")}>
+              <Select label={t("ui_main_account")} width={150} value={main == null ? "" : String(main)}
                 onChange={v => updatePerf({ mainUserId: v ? Number(v) : null })}
-                options={[["", "None"], ...accounts.map(a => [String(a.user_id), a.username] as [string, string])]} />
+                options={[["", t("ui_none")], ...accounts.map(a => [String(a.user_id), a.username] as [string, string])]} />
             </Row>
-            <Row title="Smaller windows">
+            <Row title={t("ui_smaller_windows")}>
               <ToggleSwitch value={s.FreeResizeRoblox} onChange={v => update("FreeResizeRoblox", v)} />
             </Row>
             <Row title={t("auto_sort_corner")}>
@@ -214,7 +209,7 @@ export default function WindowsPage() {
                   options={["top-left", "top-right", "bottom-left", "bottom-right"].map(c => [c, t("corner_" + c.replace("-", "_"))] as [string, string])} />
             </Row>
             {monitors.length > 1 && (
-                <Row title="Split between screens">
+                <Row title={t("ui_split_between_screens")}>
                   <ToggleSwitch value={s.AutoSortSpread} onChange={v => update("AutoSortSpread", v)} />
                 </Row>
               )}

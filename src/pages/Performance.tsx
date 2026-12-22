@@ -1,17 +1,18 @@
+import { useLanguage } from "../context/LanguageContext";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useNavigate } from "react-router-dom";
 import { LuCpu, LuGauge, LuSlidersHorizontal } from "react-icons/lu";
 import { idle, matches, PRESETS, room, usePerformance, useStatus, type Perf, type PcInfo } from "../lib/performance";
-import { ToggleSwitch } from "./Settings";
+import { ToggleSwitch } from "../components/SettingControls";
 import { NumberBox, Row, Segmented, Select } from "../components/Rows";
 import { useToast } from "../components/Toast";
 import { useConfirm } from "../components/ConfirmDialog";
 
 const SECTIONS = [
-  { id: "perf-presets", label: "Profiles", Icon: LuGauge },
-  { id: "perf-fine", label: "Graphics and windows", Icon: LuSlidersHorizontal },
-  { id: "perf-cpu", label: "Resources", Icon: LuCpu },
+  { id: "perf-presets", label: "ui_profiles", Icon: LuGauge },
+  { id: "perf-fine", label: "ui_graphics_and_windows", Icon: LuSlidersHorizontal },
+  { id: "perf-cpu", label: "ui_resources", Icon: LuCpu },
 ];
 
 /** A switch that, when on, shows the number it works with. */
@@ -25,6 +26,7 @@ function Limit({ value, fallback, min, max, unit, onChange }: { value: number; f
 }
 
 export default function Performance() {
+  const { t } = useLanguage();
   const toast = useToast();
   const confirmDialog = useConfirm();
   const navigate = useNavigate();
@@ -54,19 +56,19 @@ export default function Performance() {
     .filter(band => band.to >= band.from) : [];
   const most = rooms?.[0] ?? 0;
   const best = bands.find(band => planned <= band.to)?.preset;
-  const rating = most >= 15 ? "Strong PC" : most >= 7 ? "Good PC" : most >= 3 ? "Modest PC" : "Your PC is stretched right now";
+  const rating = most >= 15 ? t("ui_strong_pc") : most >= 7 ? t("ui_good_pc") : most >= 3 ? t("ui_modest_pc") : t("ui_your_pc_is_stretched_right_now");
   const current = PRESETS.find(p => matches(perf, p));
 
   const apply = async (preset: (typeof PRESETS)[number]) => {
     const ok = await confirmDialog({
-      title: `Switch to ${preset.name}?`,
+      title: t("ui_switch_to").replace("{1}", String(t(preset.name))),
       message: (
         <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.7 }}>
-          {preset.facts.map(f => <li key={f}>{f}</li>)}
-          <li>Frame rate and graphics apply the next time you launch</li>
+          {preset.facts.map(f => <li key={f}>{t(f)}</li>)}
+          <li>{t("ui_frame_rate_and_graphics_apply_the")}</li>
         </ul>
       ),
-      confirmLabel: "Switch",
+      confirmLabel: t("ui_switch"),
     });
     if (ok) update(preset.values);
   };
@@ -74,14 +76,14 @@ export default function Performance() {
   const measure = async () => {
     const clients = status?.clients ?? [];
     if (!clients.length) {
-      setMeasured("Launch an account and join a game first.");
+      setMeasured(t("ui_launch_an_account_and_join_a"));
       return;
     }
     const info = await measurePc();
     const mb = clients.reduce((s, c) => s + c.commitMb, 0) / clients.length;
     const cores = Math.max(0.05, clients.reduce((s, c) => s + c.cpu, 0) / clients.length / 100 * info.cores);
     const fits = room(info, [mb, cores]);
-    setMeasured(`Each account is using about ${Math.round(mb)} MB and ${cores.toFixed(2)} CPU cores, so about ${fits} will run${fits >= planned ? "." : `, fewer than the ${planned} you want.`}`);
+    setMeasured(t("ui_each_account_uses_about_mb_and").replace("{1}", String(Math.round(mb))).replace("{2}", String(cores.toFixed(2))).replace("{3}", String(fits)));
   };
 
   const jump = (id: string) => {
@@ -92,10 +94,10 @@ export default function Performance() {
 
   return (
     <div className="settings">
-      <nav className="settings-nav" aria-label="Performance sections">
+      <nav className="settings-nav" aria-label={t("ui_performance_sections")}>
         {SECTIONS.map(({ id, label, Icon }) => (
           <button key={id} className={`settings-nav-item ${active === id ? "active" : ""}`} onClick={() => jump(id)}>
-            <Icon size={14} aria-hidden /> {label}
+            <Icon size={14} aria-hidden /> {t(label)}
           </button>
         ))}
       </nav>
@@ -103,44 +105,44 @@ export default function Performance() {
       <div className="settings-body scroll" style={{ flex: 1, overflowY: "auto" }}>
         <div className="settings-head" id="perf-presets">
           <div>
-            <h1>Performance</h1>
-            <p>Choose a profile for the way you play. You get a summary before anything changes.</p>
+            <h1>{t("performance")}</h1>
+            <p>{t("ui_choose_a_profile_for_the_way")}</p>
           </div>
-          <span className="row-desc">{current ? current.name : "Custom setup"}</span>
+          <span className="row-desc">{current ? t(current.name) : t("ui_custom_setup")}</span>
         </div>
 
         {pc && (
           <div className="settings-group" style={{ padding: "14px 18px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 14, flexWrap: "wrap" }}>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 15, fontWeight: 800 }}>{rating}{most > 0 && `: up to about ${most} accounts`}</div>
-                <div className="row-desc">{pc.cores} threads, {(pc.ramMb / 1024).toFixed(1)} GB RAM · {pc.cpu}{pc.gpu && ` · ${pc.gpu}`}</div>
+                <div style={{ fontSize: 15, fontWeight: 800 }}>{rating}{most > 0 && ` · ${t("ui_about_accounts_at_most").replace("{1}", String(most))}`}</div>
+                <div className="row-desc">{t("ui_threads_gb_ram").replace("{1}", String(pc.cores)).replace("{2}", String((pc.ramMb / 1024).toFixed(1)))} · {pc.cpu}{pc.gpu && ` · ${pc.gpu}`}</div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span className="row-desc" style={{ marginTop: 0 }}>I want</span>
-                <NumberBox value={planned} min={1} max={100} unit="accounts" onCommit={v => { setPlanned(v); localStorage.setItem("reiya_planned_clients", String(v)); }} />
-                {best && best !== current && <button className="btn btn-primary" onClick={() => apply(best)}>Use {best.name}</button>}
+                <span className="row-desc" style={{ marginTop: 0 }}>{t("ui_i_want")}</span>
+                <NumberBox value={planned} min={1} max={100} unit={t("accounts")} onCommit={v => { setPlanned(v); localStorage.setItem("reiya_planned_clients", String(v)); }} />
+                {best && best !== current && <button className="btn btn-primary" onClick={() => apply(best)}>{t("ui_use").replace("{1}", String(t(best.name)))}</button>}
               </div>
             </div>
 
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
               {bands.map(({ preset, from, to }) => (
                 <div key={preset.id} style={{ flex: "1 1 150px", padding: "9px 12px", borderRadius: 10, background: best === preset ? "var(--accent)" : "var(--surface-2)", color: best === preset ? "var(--accent-text)" : "var(--t1)" }}>
-                  <div style={{ fontSize: 11.5, fontWeight: 700, opacity: 0.75 }}>{from === to ? `${from} ${from === 1 ? "account" : "accounts"}` : `${from} to ${to} accounts`}</div>
-                  <div style={{ fontSize: 13.5, fontWeight: 800 }}>{preset.name}</div>
+                  <div style={{ fontSize: 11.5, fontWeight: 700, opacity: 0.75 }}>{t("ui_accounts").replace("{1}", String(from === to ? from : `${from}–${to}`))}</div>
+                  <div style={{ fontSize: 13.5, fontWeight: 800 }}>{t(preset.name)}</div>
                 </div>
               ))}
             </div>
 
             {crowded && now && pc && (
               <div className="row-desc" style={{ marginTop: 10 }}>
-                Right now your other programs use {(pc.otherMemoryMb / 1024).toFixed(1)} GB, so only {now[2]} {PRESETS[2].name}, {now[1]} {PRESETS[1].name} or {now[0]} {PRESETS[0].name} fit. Close browsers and editors to get the numbers above.
+                {t("ui_other_programs_use_gb_right_now").replace("{1}", String((pc.otherMemoryMb / 1024).toFixed(1))).replace("{2}", String([2, 1, 0].map(i => `${t(PRESETS[i].name)} ${now[i]}`).join(", ")))}
               </div>
             )}
-            {!best && <div className="row-desc" style={{ marginTop: 10 }}>{planned} accounts is more than this PC can comfortably run. Plan for fewer.</div>}
+            {!best && <div className="row-desc" style={{ marginTop: 10 }}>{t("ui_this_pc_cant_comfortably_run_accounts").replace("{1}", String(planned))}</div>}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
-              <span className="row-desc" style={{ marginTop: 0 }}>{measured || "Estimated for your hardware with little else open. Check usage with a game running for real numbers."}</span>
-              <button className="btn btn-ghost" onClick={() => measure().catch(e => toast.error(String(e)))}>Check usage</button>
+              <span className="row-desc" style={{ marginTop: 0 }}>{measured || t("ui_estimated_for_your_hardware_with_little")}</span>
+              <button className="btn btn-ghost" onClick={() => measure().catch(e => toast.error(String(e)))}>{t("ui_check_usage")}</button>
             </div>
           </div>
         )}
@@ -148,16 +150,16 @@ export default function Performance() {
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
           {PRESETS.map((preset, i) => (
             <button key={preset.id} className="settings-group" onClick={() => apply(preset)} aria-pressed={current === preset}
-              style={{ padding: 16, textAlign: "left", cursor: "pointer", color: "var(--t1)", font: "inherit", borderColor: current === preset ? "var(--accent)" : undefined, display: "flex", flexDirection: "column", gap: 6 }}>
+              style={{ padding: 16, textAlign: "start", cursor: "pointer", color: "var(--t1)", font: "inherit", borderColor: current === preset ? "var(--accent)" : undefined, display: "flex", flexDirection: "column", gap: 6 }}>
               <span style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                <span className="row-title">{preset.name}</span>
+                <span className="row-title">{t(preset.name)}</span>
                 <span className={`row-radio ${current === preset ? "on" : ""}`} />
               </span>
-              {best === preset && <span style={{ alignSelf: "flex-start", fontSize: 10.5, fontWeight: 800, padding: "2px 8px", borderRadius: 99, background: "var(--surface-3)" }}>Best for you</span>}
-              <span className="row-desc">{preset.blurb}</span>
-              <span className="row-title">{rooms ? `Runs about ${rooms[i]} accounts` : "Reading your hardware…"}</span>
+              {best === preset && <span style={{ alignSelf: "flex-start", fontSize: 10.5, fontWeight: 800, padding: "2px 8px", borderRadius: 99, background: "var(--surface-3)" }}>{t("ui_best_for_you")}</span>}
+              <span className="row-desc">{t(preset.blurb)}</span>
+              <span className="row-title">{rooms ? t("ui_runs_about_accounts").replace("{1}", String(rooms[i])) : t("ui_reading_your_hardware")}</span>
               <span className="row-desc" style={{ lineHeight: 1.7 }}>
-                {preset.facts.slice(0, 3).map(f => <span key={f} style={{ display: "block" }}>{f}</span>)}
+                {preset.facts.slice(0, 3).map(f => <span key={f} style={{ display: "block" }}>{t(f)}</span>)}
                 {preset.facts.length > 3 && `+${preset.facts.length - 3}`}
               </span>
             </button>
@@ -166,41 +168,41 @@ export default function Performance() {
 
 
         <section id="perf-fine">
-          <h2>Graphics and windows</h2>
+          <h2>{t("ui_graphics_and_windows")}</h2>
           <div className="settings-group">
-            <Row title="Frame rate limit" desc="Fewer frames means less work for your processor and graphics card.">
+            <Row title={t("ui_frame_rate_limit")} desc={t("ui_fewer_frames_means_less_work_for")}>
               <Limit value={perf.fpsCap} fallback={30} min={5} max={360} unit="FPS" onChange={set("fpsCap")} />
             </Row>
-            <Row title="Minimum graphics" desc="Drops the Roblox quality slider to the bottom. Your previous setting is restored later.">
+            <Row title={t("ui_minimum_graphics")} desc={t("ui_drops_the_roblox_quality_slider_to")}>
               <ToggleSwitch value={perf.lowGraphics} onChange={set("lowGraphics")} />
             </Row>
-            <Row title="Extra graphics tweaks" desc="FastFlags that save a lot of graphics memory.">
+            <Row title={t("ui_extra_graphics_tweaks")} desc={t("ui_flags_save_memory")}>
               <ToggleSwitch value={perf.lighterRendering} onChange={set("lighterRendering")} />
             </Row>
             {perf.lighterRendering && (
               <div style={{ paddingLeft: 18, borderTop: "1px solid var(--border)" }}>
-                <Row title="Edge smoothing (MSAA)" desc="Turning it down is faster but makes edges jagged.">
-                  <Select label="Edge smoothing" value={perf.msaa} onChange={set("msaa")} options={[["default", "Roblox default"], ["x1", "x1"], ["x2", "x2"], ["x4", "x4"]]} />
+                <Row title={t("ui_edge_smoothing")} desc={t("ui_turning_it_down_is_faster_but")}>
+                  <Select label={t("ui_edge_smoothing")} value={perf.msaa} onChange={set("msaa")} options={[["default", "Roblox default"], ["x1", "x1"], ["x2", "x2"], ["x4", "x4"]]} />
                 </Row>
-                <Row title="Texture detail" desc="Less detail needs less graphics memory.">
-                  <Select label="Texture detail" value={perf.texture} onChange={set("texture")} options={[["default", "Roblox default"], ["lowest", "Lowest"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]]} />
+                <Row title={t("ui_texture_detail")} desc={t("ui_less_detail_needs_less_graphics_memory")}>
+                  <Select label={t("ui_texture_detail")} value={perf.texture} onChange={set("texture")} options={[["default", "Roblox default"], ["lowest", t("ui_lowest")], ["low", t("ui_low")], ["medium", t("ui_medium")], ["high", t("ui_high")]]} />
                 </Row>
-                <Row title="Graphics engine" desc="Only change this if the game glitches or crashes. Roblox might not accept Vulkan or OpenGL.">
-                  <Select label="Graphics engine" value={perf.renderMode} onChange={set("renderMode")} options={[["default", "Roblox default"], ["d3d11", "Direct3D 11"], ["vulkan", "Vulkan"], ["opengl", "OpenGL"]]} />
+                <Row title={t("ui_graphics_engine")} desc={t("ui_only_change_this_if_the_game")}>
+                  <Select label={t("ui_graphics_engine")} value={perf.renderMode} onChange={set("renderMode")} options={[["default", "Roblox default"], ["d3d11", "Direct3D 11"], ["vulkan", "Vulkan"], ["opengl", "OpenGL"]]} />
                 </Row>
-                <Row title="Plain sky" desc="A flat gray sky instead of the game's own."><ToggleSwitch value={perf.graySky} onChange={set("graySky")} /></Row>
-                <Row title="Hide grass" desc="Terrain grass is not drawn."><ToggleSwitch value={perf.noGrass} onChange={set("noGrass")} /></Row>
-                <Row title="Force minimum detail" desc="Pins the hidden Roblox quality level to its lowest."><ToggleSwitch value={perf.lowestQuality} onChange={set("lowestQuality")} /></Row>
-                <Row title="Freeze lighting" desc="Lighting stops updating and may look odd."><ToggleSwitch value={perf.pauseLighting} onChange={set("pauseLighting")} /></Row>
+                <Row title={t("ui_plain_sky")} desc={t("ui_a_flat_gray_sky_instead_of")}><ToggleSwitch value={perf.graySky} onChange={set("graySky")} /></Row>
+                <Row title={t("ui_hide_grass")} desc={t("ui_terrain_grass_is_not_drawn")}><ToggleSwitch value={perf.noGrass} onChange={set("noGrass")} /></Row>
+                <Row title={t("ui_force_minimum_detail")} desc={t("ui_pins_the_hidden_roblox_quality_level")}><ToggleSwitch value={perf.lowestQuality} onChange={set("lowestQuality")} /></Row>
+                <Row title={t("ui_freeze_lighting")} desc={t("ui_lighting_stops_updating_and_may_look")}><ToggleSwitch value={perf.pauseLighting} onChange={set("pauseLighting")} /></Row>
               </div>
             )}
-            <Row title="Your own FastFlags" desc="Added to Roblox every time you launch.">
-              <button className="btn btn-ghost" onClick={() => navigate("/bootstrapper")}>Open Bootstrapper</button>
+            <Row title={t("ui_your_own_fastflags")} desc={t("ui_added_to_roblox_every_time_you")}>
+              <button className="btn btn-ghost" onClick={() => navigate("/bootstrapper")}>{t("launch_fix_install")}</button>
             </Row>
-            <Row title="Hide alts after opening" desc="Every account except your MAIN minimizes once it is open.">
+            <Row title={t("ui_hide_alts_after_opening")} desc={t("ui_every_account_except_your_main_minimizes")}>
               <ToggleSwitch value={perf.minimizeOnLaunch} onChange={set("minimizeOnLaunch")} />
             </Row>
-            <Row title="Open in small windows" desc="Turn off auto-sort on the Windows tab to keep this size.">
+            <Row title={t("ui_open_in_small_windows")} desc={t("ui_turn_off_auto_sort_on_the")}>
               {perf.tinyOnLaunch && (
                 <>
                   <NumberBox value={perf.tinyWidth} min={120} max={1280} unit="×" onCommit={set("tinyWidth")} />
@@ -213,47 +215,47 @@ export default function Performance() {
         </section>
 
         <section id="perf-cpu">
-          <h2>Resources</h2>
+          <h2>{t("ui_resources")}</h2>
           <div className="settings-group">
-            <Row title="Auto balance" desc={<>When your processor is busy, alts get less so your MAIN stays smooth. Preview only tells you what it would do.{status?.tunerNote && <><br />{status.tunerNote}</>}</>}>
-              <Segmented value={perf.tuner} onChange={set("tuner")} options={[["off", "Off"], ["watch", "Preview"], ["auto", "On"]]} />
+            <Row title={t("np_auto_balance")} desc={<>{t("ui_when_your_processor_is_busy_alts")}{status?.tunerNote && <><br />{status.tunerNote}</>}</>}>
+              <Segmented value={perf.tuner} onChange={set("tuner")} options={[["off", t("ui_off")], ["watch", t("ui_preview")], ["auto", t("ui_on")]]} />
             </Row>
-            <Row title="MAIN account" desc="Your priority account. Nothing here slows, hides or closes it.">
-              <Select label="MAIN account" value={perf.mainUserId == null ? "" : String(perf.mainUserId)}
+            <Row title={t("ui_main_account")} desc={t("ui_your_priority_account_nothing_here_slows")}>
+              <Select label={t("ui_main_account")} value={perf.mainUserId == null ? "" : String(perf.mainUserId)}
                 onChange={v => update({ mainUserId: v ? Number(v) : null })}
-                options={[["", "None"], ...accounts.map(a => [String(a.user_id), a.username] as [string, string])]} />
+                options={[["", t("ui_none")], ...accounts.map(a => [String(a.user_id), a.username] as [string, string])]} />
             </Row>
             {perf.tuner !== "off" && (
-              <Row title="When to step in" desc="Once CPU use passes 65%, 80% or 92%.">
-                <Segmented value={perf.aim} onChange={set("aim")} options={[["strict", "Early"], ["balanced", "Normal"], ["relaxed", "Late"]]} />
+              <Row title={t("ui_when_to_step_in")} desc={t("ui_once_cpu_use_passes_65_80")}>
+                <Segmented value={perf.aim} onChange={set("aim")} options={[["strict", t("ui_early")], ["balanced", t("ui_normal")], ["relaxed", t("ui_late")]]} />
               </Row>
             )}
-            <Row title="Limit background accounts" desc="Applies to any account you are not looking at.">
+            <Row title={t("ui_limit_background_accounts")} desc={t("ui_applies_to_any_account_you_are")}>
               {perf.adaptive && (
                 <>
-                  <NumberBox value={perf.backgroundCpuCap} min={5} max={100} unit="% CPU" onCommit={set("backgroundCpuCap")} />
+                  <NumberBox value={perf.backgroundCpuCap} min={5} max={100} unit={t("ui_cpu")} onCommit={set("backgroundCpuCap")} />
                   <button type="button" className={`btn ${perf.backgroundEco ? "btn-primary" : "btn-ghost"}`} aria-pressed={perf.backgroundEco}
-                    onClick={() => update({ backgroundEco: !perf.backgroundEco })}>Low priority</button>
+                    onClick={() => update({ backgroundEco: !perf.backgroundEco })}>{t("np_low_priority")}</button>
                 </>
               )}
               <ToggleSwitch value={perf.adaptive} onChange={set("adaptive")} />
             </Row>
-            <Row title="Share the limit" desc="The more alts you run, the smaller the share for each."><ToggleSwitch value={perf.fairCap} onChange={set("fairCap")} /></Row>
-            <Row title="Smoother joins" desc="Eases off the others while an account is loading."><ToggleSwitch value={perf.loadShield} onChange={set("loadShield")} /></Row>
-            <Row title="Separate CPU cores" desc="Each account gets its own cores if you have enough."><ToggleSwitch value={perf.spreadCores} onChange={set("spreadCores")} /></Row>
-            <Row title="Free up memory" desc="Moves unused alt memory out of RAM every so often.">
+            <Row title={t("ui_share_the_limit")} desc={t("ui_the_more_alts_you_run_the")}><ToggleSwitch value={perf.fairCap} onChange={set("fairCap")} /></Row>
+            <Row title={t("ui_smoother_joins")} desc={t("ui_eases_off_the_others_while_an")}><ToggleSwitch value={perf.loadShield} onChange={set("loadShield")} /></Row>
+            <Row title={t("ui_separate_cpu_cores")} desc={t("ui_each_account_gets_its_own_cores")}><ToggleSwitch value={perf.spreadCores} onChange={set("spreadCores")} /></Row>
+            <Row title={t("ui_free_up_memory")} desc={t("ui_moves_unused_alt_memory_out_of")}>
               <Limit value={perf.trimEveryMin} fallback={30} min={1} max={240} unit="min" onChange={set("trimEveryMin")} />
             </Row>
-            <Row title="Slow down memory hogs" desc="Holds an account to 10% CPU once it uses more than this.">
+            <Row title={t("ui_slow_down_memory_hogs")} desc={t("ui_holds_an_account_to_10_cpu")}>
               <Limit value={perf.throttleAboveMb} fallback={2000} min={500} max={16000} unit="MB" onChange={set("throttleAboveMb")} />
             </Row>
-            <Row title="Relaunch memory hogs" desc="Reopens an account over this size in the same game, maybe on another server.">
+            <Row title={t("ui_relaunch_memory_hogs")} desc={t("ui_reopens_an_account_over_this_size")}>
               <Limit value={perf.restartAboveMb} fallback={3000} min={800} max={32000} unit="MB" onChange={set("restartAboveMb")} />
             </Row>
-            <Row title="Protect PC memory" desc="If RAM gets this full, your most recently opened alt is closed.">
+            <Row title={t("ui_protect_pc_memory")} desc={t("ui_if_ram_gets_this_full_your")}>
               <Limit value={perf.closeNewestPercent} fallback={90} min={50} max={99} unit="%" onChange={set("closeNewestPercent")} />
             </Row>
-            <Row title="Stay connected" desc="Nudges each camera now and then so you are not kicked for idling, then returns you to your window.">
+            <Row title={t("np_stay_connected")} desc={t("ui_nudges_each_camera_now_and_then")}>
               {perf.antiAfk && <NumberBox value={perf.antiAfkMin} min={1} max={19} unit="min" onCommit={set("antiAfkMin")} />}
               <ToggleSwitch value={perf.antiAfk} onChange={set("antiAfk")} />
             </Row>

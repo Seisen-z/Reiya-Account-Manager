@@ -17,7 +17,7 @@ export const RemoveGameConfirmModal: FC<{
         </div>
         <div style={{ display: "flex", gap: 10 }}>
           <button onClick={onClose} className="btn btn-ghost" style={{ flex: 1 }}>
-            Cancel
+            {t("cancel")}
           </button>
           <button onClick={onConfirm} className="btn"
             style={{ flex: 1, background: "rgba(248, 113, 113, 0.1)", color: "var(--red)", border: "1px solid rgba(248, 113, 113, 0.25)", fontWeight: 800 }}>

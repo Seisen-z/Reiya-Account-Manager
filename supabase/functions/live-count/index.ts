@@ -12,15 +12,11 @@ const ONLINE_WINDOW_MS = 5 * 60 * 1000;
 Deno.serve(async () => {
   const cutoff = new Date(Date.now() - ONLINE_WINDOW_MS).toISOString();
 
-  const { count, error } = await supabase
-    .from("app_presence")
-    .select("*", { count: "exact", head: true })
-    .not("auth_user_id", "is", null)
-    .gte("last_seen", cutoff);
+  const { data, error } = await supabase.rpc("app_live_totals", { cutoff }).single();
 
   if (error) {
     return new Response(JSON.stringify({ success: false, message: error.message }), { status: 500 });
   }
 
-  return new Response(JSON.stringify({ success: true, count: count ?? 0 }), { status: 200 });
+  return new Response(JSON.stringify({ success: true, count: data.online, running: data.running }), { status: 200 });
 });

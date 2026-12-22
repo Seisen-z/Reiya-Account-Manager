@@ -1,3 +1,4 @@
+import { useLanguage } from "../context/LanguageContext";
 import { FC } from "react";
 import { AccountModal, ModalBtn, ModalActions, FieldLabel, Account } from "../pages/Accounts";
 
@@ -8,10 +9,11 @@ export const QuickLaunchModal: FC<{
   onClose: () => void;
   onLaunch: () => void;
 }> = ({ account, quickPlaceId, setQuickPlaceId, onClose, onLaunch }) => {
+  const { t } = useLanguage();
   if (!account) return null;
   return (
-    <AccountModal title={`Launch @${account.username}`} onClose={onClose}>
-      <FieldLabel>Place ID (leave blank for default)</FieldLabel>
+    <AccountModal title={t("ui_launch").replace("{1}", String(account.username))} onClose={onClose}>
+      <FieldLabel>{t("ui_place_id_leave_blank_for_default")}</FieldLabel>
       <input
         autoFocus
         placeholder="e.g. 4483381587"
@@ -25,8 +27,8 @@ export const QuickLaunchModal: FC<{
         }}
       />
       <ModalActions>
-        <ModalBtn label="Cancel" onClick={onClose} />
-        <ModalBtn label="Launch" onClick={onLaunch} primary />
+        <ModalBtn label={t("cancel")} onClick={onClose} />
+        <ModalBtn label={t("tips_3_title")} onClick={onLaunch} primary />
       </ModalActions>
     </AccountModal>
   );

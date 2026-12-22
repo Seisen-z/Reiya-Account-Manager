@@ -43,7 +43,7 @@ async fn installation_token(client: &reqwest::Client) -> Result<String, String> 
     let path = data_dir().join("telemetry-session.dpapi");
     let response = match fs::read(&path) {
         Ok(protected) => {
-            let refresh_token = String::from_utf8(browser_extractor::dpapi_decrypt_bytes(&protected)?)
+            let refresh_token = String::from_utf8(premium::unprotect(&protected)?)
                 .map_err(|_| "The saved installation session is unreadable.")?;
             let response = auth_request(
                 client,

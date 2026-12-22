@@ -1,4 +1,5 @@
 import { FC, useEffect, useRef, useState } from "react";
+import { LuBookmarkPlus } from "react-icons/lu";
 import { useLanguage } from "../context/LanguageContext";
 import {
   GamepadIcon,
@@ -12,7 +13,8 @@ import {
   ChevronRightIcon,
   XIcon,
 } from "./Icons";
-import { Account, RecentGame } from "../pages/Home";
+import type { Account, LaunchIssue, RecentGame } from "../pages/Home";
+import { LaunchFixButton } from "./LaunchFixButton";
 import Tooltip from "./ui/Tooltip";
 import { GameIcon } from "./GameIcon";
 
@@ -40,7 +42,6 @@ export const LaunchBar: FC<{
   recentGames: RecentGame[];
   accessCode: string;
   setAccessCode: (v: string) => void;
-  setLaunchError: (v: string) => void;
   onPastePlaceId: () => void;
   jobId: string;
   setJobId: (v: string) => void;
@@ -49,7 +50,10 @@ export const LaunchBar: FC<{
   selectedAccountIsActive: boolean;
   reValidating: boolean;
   onReValidate: (userId: number) => void;
-  launchError: string;
+  launchIssue: LaunchIssue | null;
+  onClearIssue: () => void;
+  /** Saves the ticked accounts and the chosen game as a launch group. */
+  onSaveGroup: () => void;
   multiSelected: Set<number>;
   onLaunchMultiple: () => void;
   launching: boolean;
@@ -59,9 +63,9 @@ export const LaunchBar: FC<{
 }> = ({
   launchThumb, launchGame, launchPlaceId, setLaunchPlaceId,
   accountGameOptions, selAccount, getAccGameHistory, recentGames,
-  accessCode, setAccessCode, setLaunchError, onPastePlaceId, jobId, setJobId, onAccessCodeChange,
+  accessCode, setAccessCode, onPastePlaceId, jobId, setJobId, onAccessCodeChange,
   accounts, selectedAccountIsActive, reValidating, onReValidate,
-  launchError, multiSelected, onLaunchMultiple, launching, bulkLaunching, onLaunchApp, onLaunch,
+  launchIssue, onClearIssue, onSaveGroup, multiSelected, onLaunchMultiple, launching, bulkLaunching, onLaunchApp, onLaunch,
 }) => {
   const { t } = useLanguage();
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -86,7 +90,7 @@ export const LaunchBar: FC<{
   const otherRecent = recentGames.filter(g => !accHistory.some(h => h.placeId === g.placeId));
   const optionsSetCount = [jobId, accessCode].filter(v => v.trim()).length;
 
-  const hint = launchError
+  const hint = launchIssue
     ? null
     : !acc
       ? t("home_step_pick_account")
@@ -109,22 +113,23 @@ export const LaunchBar: FC<{
         boxShadow: "0 -10px 30px rgba(0,0,0,0.25)",
       }}
     >
-      {launchError && (
+      {launchIssue && (
         <div style={{
           display: "flex", alignItems: "center", gap: 8, padding: "7px 20px",
           fontSize: 11, fontWeight: 700, color: "#f87171",
           background: "rgba(239, 68, 68, 0.1)", borderBottom: "1px solid rgba(239, 68, 68, 0.2)",
         }}>
           <AlertTriangleIcon size={12} color="#f87171" />
-          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={launchError}>{launchError}</span>
-          <button onClick={() => setLaunchError("")} aria-label="Dismiss error"
+          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={launchIssue.text}>{launchIssue.text}</span>
+          <LaunchFixButton fix={launchIssue.fix} accounts={launchIssue.accounts} onRetry={launchIssue.retry} onDone={onClearIssue} />
+          <button onClick={() => onClearIssue()} aria-label={t("dismiss")}
             style={{ border: "none", background: "transparent", cursor: "pointer", display: "flex", padding: 2 }}>
             <XIcon size={12} color="#f87171" />
           </button>
         </div>
       )}
 
-      <div style={{ display: "flex", alignItems: "center", gap: 16, padding: "12px 20px", minHeight: 76 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 16, padding: "12px 20px", minHeight: 76 }} className="launch-bar">
 
         {/* Game */}
         <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: "1 1 0" }}>
@@ -144,8 +149,8 @@ export const LaunchBar: FC<{
                 {gameTitle ?? t("home_bar_roblox_home")}
               </span>
               {placeId && (
-                <Tooltip content="Clear game" position="top">
-                  <button onClick={clearGame} aria-label="Clear game"
+                <Tooltip content={t("clear_game")} position="top">
+                  <button onClick={clearGame} aria-label={t("clear_game")}
                     style={{ flexShrink: 0, width: 18, height: 18, borderRadius: 5, border: "1px solid var(--g06)", background: "var(--g03)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}>
                     <XIcon size={9} color="var(--t2)" />
                   </button>
@@ -173,12 +178,12 @@ export const LaunchBar: FC<{
                     {acc.display_name || acc.username}
                   </span>
                   {selectedAccountIsActive && (
-                    <Tooltip content="This account already has Roblox running" position="top">
+                    <Tooltip content={t("account_already_running")} position="top">
                       <span style={{ display: "inline-flex" }}><AlertTriangleIcon size={12} color="var(--red)" /></span>
                     </Tooltip>
                   )}
-                  <Tooltip content="Re-check this account's login with Roblox" position="top">
-                    <button onClick={e => { e.stopPropagation(); onReValidate(acc.user_id); }} disabled={reValidating} aria-label="Re-check login"
+                  <Tooltip content={t("acc_recheck")} position="top">
+                    <button onClick={e => { e.stopPropagation(); onReValidate(acc.user_id); }} disabled={reValidating} aria-label={t("acc_recheck")}
                       style={{ flexShrink: 0, padding: 2, border: "none", background: "transparent", color: "var(--t3)", cursor: "pointer", display: "flex" }}>
                       {reValidating ? <LoaderIcon size={11} style={{ animation: "spin 1s linear infinite" }} /> : <ShieldCheckIcon size={11} />}
                     </button>
@@ -228,7 +233,7 @@ export const LaunchBar: FC<{
               >
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                   <span style={{ fontSize: 12.5, fontWeight: 850, color: "var(--t1)" }}>{t("home_more_options")}</span>
-                  <button onClick={() => setOptionsOpen(false)} aria-label="Close"
+                  <button onClick={() => setOptionsOpen(false)} aria-label={t("close_btn")}
                     style={{ width: 22, height: 22, borderRadius: "50%", border: "none", background: "var(--g06)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
                     <XIcon size={11} color="var(--t1)" />
                   </button>
@@ -242,7 +247,7 @@ export const LaunchBar: FC<{
                       const val = e.target.value;
                       setLaunchPlaceId(val);
                       localStorage.setItem("reiya_last_place_id", val);
-                      setLaunchError("");
+                      onClearIssue();
                       const game = accountGameOptions.find(g => g.placeId === val);
                       setAccessCode(game?.privateServer || "");
                     }}
@@ -271,14 +276,14 @@ export const LaunchBar: FC<{
                       onChange={e => {
                         setLaunchPlaceId(e.target.value);
                         localStorage.setItem("reiya_last_place_id", e.target.value);
-                        setLaunchError("");
+                        onClearIssue();
                       }}
                       placeholder="e.g. 7882829745"
                       className="field glass-input"
                       style={inputStyle}
                     />
-                    <Tooltip content="Paste Place ID from clipboard" position="top">
-                      <button onClick={onPastePlaceId} aria-label="Paste Place ID"
+                    <Tooltip content={t("paste_place_id")} position="top">
+                      <button onClick={onPastePlaceId} aria-label={t("paste_place_id")}
                         style={{ flexShrink: 0, width: 32, height: 32, borderRadius: 8, border: "1px solid var(--g06)", background: "var(--g03)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
                         <ClipboardIcon size={13} color="var(--t2)" />
                       </button>
@@ -289,7 +294,7 @@ export const LaunchBar: FC<{
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                   <div>
                     <div style={labelStyle}>{t("job_id")}</div>
-                    <input value={jobId} onChange={e => setJobId(e.target.value)} placeholder="Specific server (optional)" className="field glass-input" style={inputStyle} />
+                    <input value={jobId} onChange={e => setJobId(e.target.value)} placeholder={t("job_id_hint")} className="field glass-input" style={inputStyle} />
                   </div>
                   <div>
                     <div style={labelStyle}>{t("access_code")}</div>
@@ -300,7 +305,7 @@ export const LaunchBar: FC<{
             )}
           </div>
 
-          <Tooltip content="Open the Roblox app (home screen) without joining a game" position="top">
+          <Tooltip content={t("open_app_tip")} position="top">
             <button
               onClick={onLaunchApp}
               disabled={!canLaunch}
@@ -311,19 +316,28 @@ export const LaunchBar: FC<{
             </button>
           </Tooltip>
 
+          {(multiSelected.size > 0 || (acc && placeId)) && (
+            <Tooltip content={t("groups_save_tip")} position="top">
+              <button onClick={onSaveGroup} aria-label={t("groups_new")} className="btn btn-ghost glow-btn"
+                style={{ padding: "10px 12px", borderRadius: 10, fontSize: 11.5, fontWeight: 800, display: "flex", alignItems: "center", gap: 6 }}>
+                <LuBookmarkPlus size={14} />
+              </button>
+            </Tooltip>
+          )}
+
           {multiSelected.size > 0 && (
             <button
               onClick={onLaunchMultiple}
               disabled={bulkLaunching}
               className="btn glow-btn"
-              title={`Launch ${multiSelected.size} ticked accounts into the same game`}
+              title={t("launch_ticked_tip").replace("{n}", String(multiSelected.size))}
               style={{
                 padding: "10px 14px", borderRadius: 10, fontSize: 11.5, fontWeight: 800, display: "flex", alignItems: "center", gap: 6,
                 background: "color-mix(in srgb, var(--accent) 15%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 30%, transparent)",
                 cursor: bulkLaunching ? "not-allowed" : "pointer", opacity: bulkLaunching ? 0.5 : 1,
               }}
             >
-              <PlayIcon size={11} color="var(--accent)" /> <span className="lb-hide-narrow">Launch</span> {multiSelected.size} <span className="lb-hide-narrow">selected</span>
+              <PlayIcon size={11} color="var(--accent)" /> {t("launch_ticked").replace("{n}", String(multiSelected.size))}
             </button>
           )}
 

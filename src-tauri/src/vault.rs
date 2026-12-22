@@ -30,10 +30,9 @@ pub(crate) fn load_security_config() -> SecurityConfig {
     cfg
 }
 
-pub(crate) fn save_security_config(cfg: &SecurityConfig) {
-    if let Ok(s) = serde_json::to_string_pretty(cfg) {
-        let _ = atomic_write(&security_path(), s);
-    }
+pub(crate) fn save_security_config(cfg: &SecurityConfig) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    atomic_write(&security_path(), text).map_err(|_| "Could not save the security settings. Nothing was changed.".into())
 }
 
 pub(crate) const VAULT_VERIFIER_MARKER: &str = "reiya-vault-v1";
@@ -59,27 +58,29 @@ pub(crate) fn default_key_path() -> PathBuf {
 // Default-mode key: 32 random bytes, protected by Windows DPAPI so only this
 // Windows user on this machine can unwrap it.
 pub(crate) fn default_machine_key() -> [u8; 32] {
-    if let Some(k) = *DEFAULT_KEY.lock().unwrap() {
+    // Held throughout: two first calls at once must not each create a key.
+    let mut cached = DEFAULT_KEY.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(k) = *cached {
         return k;
     }
     let path = default_key_path();
-    if let Ok(blob) = fs::read(&path) {
-        return match browser_extractor::dpapi_decrypt_bytes(&blob) {
-            Ok(plain) if plain.len() == 32 => {
-                let mut k = [0u8; 32];
-                k.copy_from_slice(&plain);
-                *DEFAULT_KEY.lock().unwrap() = Some(k);
-                k
-            }
+    match fs::read(&path) {
+        Ok(blob) => {
             // Never overwrite an existing key file we cannot read.
-            _ => legacy_machine_key(),
-        };
+            let Some(k) = premium::unprotect(&blob).ok().and_then(|p| p.try_into().ok()) else {
+                return legacy_machine_key();
+            };
+            *cached = Some(k);
+            return k;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return legacy_machine_key(),
     }
     let mut k = [0u8; 32];
     OsRng.fill_bytes(&mut k);
     if let Ok(blob) = premium::protect(&k) {
         if atomic_write(&path, blob).is_ok() {
-            *DEFAULT_KEY.lock().unwrap() = Some(k);
+            *cached = Some(k);
             return k;
         }
     }
@@ -97,7 +98,8 @@ pub(crate) fn migrate_legacy_encryption() {
     if new_key == legacy {
         return;
     }
-    let mut accounts = load_stored();
+    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(mut accounts) = read_stored_for_write_unlocked() else { return };
     let mut changed = false;
     for acc in accounts.iter_mut() {
         if decrypt_with_key(&acc.encrypted_cookie, &new_key).is_err() {
@@ -116,7 +118,7 @@ pub(crate) fn migrate_legacy_encryption() {
         }
     }
     if changed {
-        save_stored(&accounts);
+        let _ = write_stored_unlocked(&accounts);
     }
 }
 
@@ -168,13 +170,17 @@ pub(crate) fn decrypt_cookie(encoded: &str) -> Result<String, String> {
     if let Ok(s) = decrypt_with_key(encoded, &key) {
         return Ok(s);
     }
+    // With a password set, anything saved while Reiya was locked is still under the device key.
+    if let Ok(s) = decrypt_with_key(encoded, &default_machine_key()) {
+        return Ok(s);
+    }
     if let Ok(s) = decrypt_with_key(encoded, &legacy_machine_key()) {
         return Ok(s);
     }
 
     // Fallback to Windows DPAPI decryption (for C# compatibility)
     let data = B64.decode(encoded).map_err(|e| e.to_string())?;
-    match browser_extractor::dpapi_decrypt_bytes(&data) {
+    match premium::unprotect(&data) {
         Ok(plain_bytes) => {
             String::from_utf8(plain_bytes).map_err(|e| format!("DPAPI utf8 error: {}", e))
         }
@@ -182,25 +188,30 @@ pub(crate) fn decrypt_cookie(encoded: &str) -> Result<String, String> {
     }
 }
 
-// Re-encrypts every stored account's cookie (and saved password, if any) from
-// `old_key` to `new_key`. Used when switching security modes.
-// All-or-nothing: every account is decrypted first, and nothing is written if any
-// of them fails, so a switch can never leave accounts under two different keys.
-pub(crate) fn reencrypt_all_accounts(old_key: &[u8; 32], new_key: &[u8; 32]) -> Result<(), String> {
-    let accounts = load_stored();
-    let legacy = legacy_machine_key();
+fn pre_rekey_path() -> PathBuf {
+    data_dir().join("accounts.json.pre-rekey.bak")
+}
+
+/// Moves every saved cookie and password from `old_key` to `new_key`, then runs `commit`, which
+/// saves the matching security settings.
+/// All-or-nothing: nothing is written if any account cannot be read, and the old account file is
+/// put back if `commit` fails, so accounts and settings can never disagree about the key.
+pub(crate) fn reencrypt_all_accounts(
+    old_key: &[u8; 32],
+    new_key: &[u8; 32],
+    commit: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
+    let mut accounts = read_stored_for_write_unlocked()?;
+    let fallbacks = [default_machine_key(), legacy_machine_key()];
     let read = |encoded: &str| -> Option<String> {
-        decrypt_with_key(encoded, old_key)
-            .or_else(|_| decrypt_with_key(encoded, &legacy))
-            .ok()
+        std::iter::once(old_key).chain(&fallbacks).find_map(|key| decrypt_with_key(encoded, key).ok())
             .or_else(|| {
                 let data = B64.decode(encoded).ok()?;
-                String::from_utf8(browser_extractor::dpapi_decrypt_bytes(&data).ok()?).ok()
+                String::from_utf8(premium::unprotect(&data).ok()?).ok()
             })
     };
-
-    let mut rekeyed = accounts.clone();
-    for acc in rekeyed.iter_mut() {
+    for acc in accounts.iter_mut() {
         let plain = read(&acc.encrypted_cookie).ok_or_else(|| {
             format!("Could not decrypt the saved cookie for @{}. Nothing was changed.", acc.username)
         })?;
@@ -212,11 +223,46 @@ pub(crate) fn reencrypt_all_accounts(old_key: &[u8; 32], new_key: &[u8; 32]) -> 
         }
     }
 
-    if let Ok(s) = fs::read(accounts_path()) {
-        let _ = fs::write(data_dir().join("accounts.json.pre-rekey.bak"), s);
+    let unchanged = "Could not save the accounts. Nothing was changed.";
+    let original = match fs::read(accounts_path()) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err(unchanged.into()),
+    };
+    if let Some(bytes) = &original {
+        // Lets the next start undo a switch that was cut off halfway.
+        atomic_write(&pre_rekey_path(), bytes).map_err(|_| unchanged)?;
+        write_stored_unlocked(&accounts)?;
     }
-    save_stored(&rekeyed);
+    if let Err(e) = commit() {
+        if let Some(bytes) = original {
+            atomic_write(&accounts_path(), bytes)
+                .map_err(|_| "The switch failed halfway. Restart Reiya to restore your accounts.")?;
+        }
+        return Err(e);
+    }
+
+    // Every copy still under the old key would let it open the accounts.
+    let _ = fs::remove_file(pre_rekey_path());
+    let _ = fs::remove_file(accounts_path().with_file_name("accounts.json.bak"));
+    daily_backup::discard_all();
     Ok(())
+}
+
+/// Puts the accounts back when Reiya was closed after they moved to a password key but before
+/// the password itself was saved.
+pub(crate) fn recover_interrupted_rekey() {
+    if load_security_config().mode == "password" {
+        return;
+    }
+    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(before) = fs::read_to_string(pre_rekey_path()) else { return };
+    let Ok(old) = serde_json::from_str::<Vec<StoredAccount>>(clean_bom(&before)) else { return };
+    let Ok(now) = read_stored_for_write_unlocked() else { return };
+    let opens = |list: &[StoredAccount]| list.iter().any(|a| decrypt_cookie(&a.encrypted_cookie).is_ok());
+    if !now.is_empty() && !opens(&now) && opens(&old) {
+        let _ = atomic_write(&accounts_path(), before);
+    }
 }
 
 #[tauri::command]
@@ -232,29 +278,33 @@ pub fn is_vault_unlocked() -> bool {
 }
 
 #[tauri::command]
-pub fn setup_password_lock(password: String) -> Result<(), String> {
+pub async fn setup_password_lock(password: String) -> Result<(), String> {
+    blocking(move || enable_password(&password)).await?
+}
+
+fn enable_password(password: &str) -> Result<(), String> {
     let pwd = password.trim();
     if pwd.chars().count() < 8 {
         return Err("Password must be at least 8 characters.".into());
     }
+    if load_security_config().mode == "password" {
+        return Err("A password is already set.".into());
+    }
 
     let old_key = derive_key();
-
     let mut salt = [0u8; 16];
     OsRng.fill_bytes(&mut salt);
     let new_key = derive_key_from_password(pwd, &salt)?;
-
-    reencrypt_all_accounts(&old_key, &new_key)?;
-
-    let verifier = encrypt_with_key(VAULT_VERIFIER_MARKER, &new_key);
-    save_security_config(&SecurityConfig {
+    let config = SecurityConfig {
         mode: "password".into(),
         salt: B64.encode(salt),
-        verifier,
-    });
-
-    *VAULT_KEY.lock().unwrap() = Some(new_key);
-    Ok(())
+        verifier: encrypt_with_key(VAULT_VERIFIER_MARKER, &new_key),
+    };
+    reencrypt_all_accounts(&old_key, &new_key, || {
+        save_security_config(&config)?;
+        *VAULT_KEY.lock().unwrap() = Some(new_key);
+        Ok(())
+    })
 }
 
 // (consecutive failures, locked until)
@@ -285,50 +335,52 @@ pub(crate) fn record_unlock_result(ok: bool) {
 }
 
 #[tauri::command]
-pub fn unlock_vault(password: String) -> Result<bool, String> {
+pub async fn unlock_vault(password: String) -> Result<bool, String> {
+    blocking(move || unlock(&password)).await?
+}
+
+/// The key for a correct password. One attempt at a time, so the waiting time cannot be dodged.
+fn check_password(cfg: &SecurityConfig, password: &str) -> Result<Option<[u8; 32]>, String> {
+    static CHECKING: Mutex<()> = Mutex::new(());
+    let _one = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
+    check_unlock_throttle()?;
+    let salt = B64.decode(&cfg.salt).map_err(|e| e.to_string())?;
+    let key = derive_key_from_password(password.trim(), &salt)?;
+    let ok = decrypt_with_key(&cfg.verifier, &key).is_ok_and(|marker| marker == VAULT_VERIFIER_MARKER);
+    record_unlock_result(ok);
+    Ok(ok.then_some(key))
+}
+
+fn unlock(password: &str) -> Result<bool, String> {
     let cfg = load_security_config();
     if cfg.mode != "password" {
         return Ok(true);
     }
-    check_unlock_throttle()?;
-    let salt = B64.decode(&cfg.salt).map_err(|e| e.to_string())?;
-    let key = derive_key_from_password(password.trim(), &salt)?;
-    match decrypt_with_key(&cfg.verifier, &key) {
-        Ok(marker) if marker == VAULT_VERIFIER_MARKER => {
-            record_unlock_result(true);
-            *VAULT_KEY.lock().unwrap() = Some(key);
-            Ok(true)
-        }
-        _ => {
-            record_unlock_result(false);
-            Ok(false)
-        }
+    let Some(key) = check_password(&cfg, password)? else { return Ok(false) };
+    *VAULT_KEY.lock().unwrap() = Some(key);
+    // Older versions left a copy under the device key behind. Drop it once it is not needed.
+    if load_stored().iter().all(|a| decrypt_with_key(&a.encrypted_cookie, &key).is_ok()) {
+        let _ = fs::remove_file(pre_rekey_path());
     }
+    Ok(true)
 }
 
 #[tauri::command]
-pub fn switch_to_default_encryption(current_password: String) -> Result<(), String> {
+pub async fn switch_to_default_encryption(current_password: String) -> Result<(), String> {
+    blocking(move || disable_password(&current_password)).await?
+}
+
+fn disable_password(current_password: &str) -> Result<(), String> {
     let cfg = load_security_config();
     if cfg.mode != "password" {
         return Ok(());
     }
-    check_unlock_throttle()?;
-    let salt = B64.decode(&cfg.salt).map_err(|e| e.to_string())?;
-    let old_key = derive_key_from_password(current_password.trim(), &salt)?;
-    match decrypt_with_key(&cfg.verifier, &old_key) {
-        Ok(marker) if marker == VAULT_VERIFIER_MARKER => record_unlock_result(true),
-        _ => {
-            record_unlock_result(false);
-            return Err("Incorrect password.".into());
-        }
-    }
-
-    let new_key = default_machine_key();
-    reencrypt_all_accounts(&old_key, &new_key)?;
-
-    save_security_config(&SecurityConfig { mode: "default".into(), salt: String::new(), verifier: String::new() });
-    *VAULT_KEY.lock().unwrap() = None;
-    Ok(())
+    let old_key = check_password(&cfg, current_password)?.ok_or("Incorrect password.")?;
+    reencrypt_all_accounts(&old_key, &default_machine_key(), || {
+        save_security_config(&SecurityConfig { mode: "default".into(), ..Default::default() })?;
+        *VAULT_KEY.lock().unwrap() = None;
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -340,8 +392,11 @@ pub fn reset_vault() -> Result<(), String> {
     }
     // Keep the unreadable store aside instead of deleting it.
     let aside = data_dir().join(format!("accounts.reset-{}.bak", Utc::now().timestamp()));
-    let _ = fs::rename(accounts_path(), aside);
-    save_security_config(&SecurityConfig { mode: "default".into(), salt: String::new(), verifier: String::new() });
+    match fs::rename(accounts_path(), aside) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err("Could not set the locked accounts aside. Try again.".into()),
+        _ => {}
+    }
+    save_security_config(&SecurityConfig { mode: "default".into(), ..Default::default() })?;
     *VAULT_KEY.lock().unwrap() = None;
     Ok(())
 }
@@ -382,16 +437,9 @@ mod tests {
         assert!(derive_key_from_password("x", &[1u8; 3]).is_err(), "a too-short salt is an error, not a panic");
     }
 
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
     #[test]
     fn migration_moves_legacy_accounts_to_the_dpapi_key_and_rekey_is_all_or_nothing() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let tmp = std::env::temp_dir().join(format!("reiya-migration-{:016x}", rand::random::<u64>()));
-        fs::create_dir_all(&tmp).unwrap();
-        let old_appdata = std::env::var("APPDATA").ok();
-        std::env::set_var("APPDATA", &tmp);
-        *DEFAULT_KEY.lock().unwrap() = None;
+        let _dir = test_support::TempAppData::new();
 
         let legacy = legacy_machine_key();
         let seeded = serde_json::json!([
@@ -420,21 +468,60 @@ mod tests {
         // One unreadable account must abort the whole re-key and leave the file untouched.
         let mut broken = load_stored();
         broken[1].encrypted_cookie = "AAAAAAAAAAAAAAAAAAAAAAAAAAAA".into();
-        save_stored(&broken);
+        write_stored_unlocked(&broken).unwrap();
         let before = fs::read_to_string(accounts_path()).unwrap();
-        assert!(reencrypt_all_accounts(&new_key, &[9u8; 32]).is_err());
+        assert!(reencrypt_all_accounts(&new_key, &[9u8; 32], || panic!("must not be reached")).is_err());
+        assert_eq!(fs::read_to_string(accounts_path()).unwrap(), before);
+    }
+
+    #[test]
+    fn password_lock_round_trip_leaves_no_copy_under_the_old_key() {
+        let _dir = test_support::TempAppData::new();
+        *UNLOCK_THROTTLE.lock().unwrap() = (0, None);
+        write_stored_unlocked(&[test_support::account(1, "one")]).unwrap();
+        write_stored_unlocked(&[test_support::account(1, "one"), test_support::account(2, "two")]).unwrap();
+        let device_key = default_machine_key();
+
+        enable_password("correct horse").unwrap();
+        for entry in fs::read_dir(data_dir()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("accounts")) {
+            let list: Vec<StoredAccount> = serde_json::from_slice(&fs::read(entry.path()).unwrap()).unwrap();
+            assert!(list.iter().all(|a| decrypt_with_key(&a.encrypted_cookie, &device_key).is_err()), "{:?}", entry.path());
+        }
+        // Saved while locked: under the device key, still readable after unlocking.
+        *VAULT_KEY.lock().unwrap() = None;
+        let sealed_while_locked = encrypt_cookie("late");
+        assert!(!unlock("wrong password").unwrap());
+        assert!(unlock("correct horse").unwrap());
+        assert_eq!(decrypt_cookie(&sealed_while_locked).unwrap(), "late");
+        assert_eq!(decrypt_cookie(&load_stored()[1].encrypted_cookie).unwrap(), "two");
+
+        assert!(disable_password("wrong password").is_err());
+        disable_password("correct horse").unwrap();
+        assert_eq!(get_security_mode(), "default");
+        assert_eq!(decrypt_with_key(&load_stored()[0].encrypted_cookie, &device_key).unwrap(), "one");
+    }
+
+    #[test]
+    fn a_failed_or_interrupted_switch_keeps_the_accounts_readable() {
+        let _dir = test_support::TempAppData::new();
+        write_stored_unlocked(&[test_support::account(1, "one")]).unwrap();
+        let key = default_machine_key();
+        let before = fs::read_to_string(accounts_path()).unwrap();
+        assert!(reencrypt_all_accounts(&key, &[9u8; 32], || Err("disk full".into())).is_err());
         assert_eq!(fs::read_to_string(accounts_path()).unwrap(), before);
 
-        *DEFAULT_KEY.lock().unwrap() = None;
-        match old_appdata {
-            Some(v) => std::env::set_var("APPDATA", v),
-            None => std::env::remove_var("APPDATA"),
-        }
-        let _ = fs::remove_dir_all(&tmp);
+        // Closed right after the accounts were written, before the password was saved.
+        fs::write(pre_rekey_path(), &before).unwrap();
+        let mut moved = load_stored();
+        moved[0].encrypted_cookie = encrypt_with_key("one", &[9u8; 32]);
+        write_stored_unlocked(&moved).unwrap();
+        recover_interrupted_rekey();
+        assert_eq!(decrypt_cookie(&load_stored()[0].encrypted_cookie).unwrap(), "one");
     }
 
     #[test]
     fn unlock_throttle_locks_after_repeated_failures_and_clears_on_success() {
+        let _dir = test_support::TempAppData::new(); // shares the throttle with the password test
         *UNLOCK_THROTTLE.lock().unwrap() = (0, None);
         for _ in 0..2 {
             record_unlock_result(false);

@@ -48,6 +48,10 @@ export const AccountsHeaderBar: FC<{
   selectedCount: number;
   /** Accounts whose login is expired or not checked yet. */
   needsLoginCount?: number;
+  /** Accounts whose login is certainly expired. */
+  expiredCount?: number;
+  /** Logs every expired account in again, one after another. */
+  onFixLogins?: () => void;
   /** Show only accounts that need a login (filter). */
   onShowNeedsLogin?: () => void;
   needsLoginActive?: boolean;
@@ -63,7 +67,7 @@ export const AccountsHeaderBar: FC<{
   onCustomLogin?: () => void;
 }> = ({
   t, totalCount, usedSlots, slotPlan, validCount, online, selectedCount,
-  needsLoginCount = 0, onShowNeedsLogin, needsLoginActive,
+  needsLoginCount = 0, expiredCount = 0, onFixLogins, onShowNeedsLogin, needsLoginActive,
   addMenu, setAddMenu, addMenuRef,
   onImportClick, onExportClick,
   onManualLogin, onUserPass, onOpenCookieMenu, onCookiesFile,
@@ -92,6 +96,11 @@ export const AccountsHeaderBar: FC<{
           {needsLoginCount > 0 && (
             <Pill tone="red" onClick={onShowNeedsLogin} active={needsLoginActive} title={t("accp_needs_login_tip")}>
               <AlertTriangleIcon size={12} /> {needsLoginCount} {t("accp_needs_login")}
+            </Pill>
+          )}
+          {expiredCount > 0 && (
+            <Pill onClick={onFixLogins} title={t("relogin_all_tip")}>
+              <KeyIcon size={12} /> {t("relogin_all").replace("{n}", String(expiredCount))}
             </Pill>
           )}
           {online > 0 && (
@@ -133,7 +142,7 @@ export const AccountsHeaderBar: FC<{
                   key={item.label}
                   role="menuitem"
                   onClick={() => { setBackupOpen(false); item.onClick(); }}
-                  style={{ width: "100%", display: "flex", alignItems: "center", gap: 11, padding: "9px 10px", borderRadius: 8, border: "none", background: "transparent", cursor: "pointer", textAlign: "left" }}
+                  style={{ width: "100%", display: "flex", alignItems: "center", gap: 11, padding: "9px 10px", borderRadius: 8, border: "none", background: "transparent", cursor: "pointer", textAlign: "start" }}
                   onMouseEnter={e => (e.currentTarget.style.background = "var(--g05)")}
                   onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
                 >

@@ -56,6 +56,15 @@ extern "system" {
         flags: u32,
         output: *mut Blob,
     ) -> i32;
+    fn CryptUnprotectData(
+        input: *const Blob,
+        description: *mut *mut u16,
+        entropy: *const Blob,
+        reserved: *mut std::ffi::c_void,
+        prompt: *mut std::ffi::c_void,
+        flags: u32,
+        output: *mut Blob,
+    ) -> i32;
 }
 pub(crate) fn protect(bytes: &[u8]) -> Result<Vec<u8>, String> {
     #[cfg(windows)]
@@ -92,12 +101,48 @@ pub(crate) fn protect(bytes: &[u8]) -> Result<Vec<u8>, String> {
         Err("Windows credential protection required".into())
     }
 }
+/// Reads what `protect` wrote. Only works for the same Windows user on the same PC.
+pub(crate) fn unprotect(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    #[cfg(windows)]
+    {
+        let input = Blob {
+            len: bytes.len() as u32,
+            data: bytes.as_ptr() as *mut u8,
+        };
+        let mut output = Blob {
+            len: 0,
+            data: std::ptr::null_mut(),
+        };
+        unsafe {
+            if CryptUnprotectData(
+                &input,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+                &mut output,
+            ) == 0
+            {
+                return Err("Windows could not open the protected data".into());
+            }
+            let plain = std::slice::from_raw_parts(output.data, output.len as usize).to_vec();
+            windows_sys::Win32::Foundation::LocalFree(output.data as _);
+            Ok(plain)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = bytes;
+        Err("Protected data can only be opened on Windows".into())
+    }
+}
 fn credentials_path() -> PathBuf {
     data_dir().join("premium-credentials.dpapi")
 }
 fn load_credentials() -> Result<Credentials, String> {
     let b = fs::read(credentials_path()).map_err(|_| "Activate a Premium key first")?;
-    let plain = browser_extractor::dpapi_decrypt_bytes(&b)?;
+    let plain = unprotect(&b)?;
     serde_json::from_slice(&plain).map_err(|_| "Invalid protected Premium credentials".into())
 }
 fn random_hex() -> String {
@@ -194,159 +239,94 @@ async fn api(
     Ok(value)
 }
 
+/// Holds "pending" while a refund is being applied, then "completed:<removed accounts>" until
+/// the user has seen the notice.
 fn refund_marker() -> PathBuf {
     data_dir().join("seisen-premium-refund-erasure.pending")
 }
-fn reparse(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        meta.file_type().is_symlink()
-    }
+fn finished_refund() -> Option<usize> {
+    fs::read_to_string(refund_marker()).ok()?.strip_prefix("completed:")?.parse().ok()
 }
-fn verified_erasure_root(root: &PathBuf) -> Result<(), String> {
-    let named_root = root.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
-        [storage_paths::DATA_FOLDER, storage_paths::LEGACY_DATA_FOLDER].contains(&name)
-    });
-    if !root.is_absolute() || !named_root {
-        return Err("Refund erasure root is invalid".into());
+
+/// Brings the saved accounts back to what the Free plan holds. The accounts added first stay;
+/// the rest are removed, also from the copies on this PC. Returns how many were removed.
+fn remove_accounts_over_free_limit() -> Result<usize, String> {
+    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
+    let mut accounts = read_stored_for_write_unlocked()?;
+    let mut by_age: Vec<_> = accounts.iter().map(|a| (a.added_at, a.user_id)).collect();
+    by_age.sort_by_key(|(added, _)| *added);
+    let extra: std::collections::HashSet<i64> =
+        by_age.into_iter().skip(FREE_ACCOUNT_LIMIT).map(|(_, id)| id).collect();
+    if extra.is_empty() {
+        return Ok(0);
     }
-    let parent = root.parent().ok_or("Refund erasure root has no parent")?;
-    if !parent.is_dir() {
-        return Err("Refund erasure parent does not exist".into());
-    }
-    if root.exists() {
-        let m = fs::symlink_metadata(root).map_err(|_| "Refund erasure root inspection failed")?;
-        if reparse(&m) || !m.is_dir() {
-            return Err("Refund erasure root cannot be a linked directory".into());
-        }
-    }
-    Ok(())
+    daily_backup::forget_accounts(&extra)?;
+    accounts.retain(|a| !extra.contains(&a.user_id));
+    write_stored_unlocked(&accounts)?;
+    // Saving keeps the previous list as accounts.json.bak; the second save replaces that too.
+    write_stored_unlocked(&accounts)?;
+    Ok(extra.len())
 }
-fn remove_managed_entry(path: &PathBuf, root: &PathBuf) -> Result<(), String> {
-    if path == root || !path.starts_with(root) {
-        return Err("Refund erasure escaped the managed root".into());
+
+fn apply_refund() -> Result<usize, String> {
+    let _guard = OPERATION.lock().map_err(|_| "Refund operation lock failed")?;
+    if let Some(removed) = finished_refund() {
+        return Ok(removed);
     }
-    let m = fs::symlink_metadata(path).map_err(|_| "Refund erasure entry inspection failed")?;
-    if reparse(&m) {
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            let result = if m.file_attributes() & 0x10 != 0 {
-                fs::remove_dir(path)
-            } else {
-                fs::remove_file(path)
-            };
-            return result.map_err(|_| "Refund erasure could not remove a directory link".into());
-        }
-        #[cfg(not(windows))]
-        {
-            return fs::remove_file(path)
-                .map_err(|_| "Refund erasure could not remove a link".into());
-        }
+    let removed = remove_accounts_over_free_limit()?;
+    if credentials_path().exists() {
+        fs::remove_file(credentials_path()).map_err(|_| "Could not remove the refunded Premium key")?;
     }
-    if m.is_dir() {
-        for e in fs::read_dir(path).map_err(|_| "Refund erasure directory read failed")? {
-            remove_managed_entry(
-                &e.map_err(|_| "Refund erasure entry read failed")?.path(),
-                root,
-            )?;
-        }
-        fs::remove_dir(path)
-            .map_err(|_| "Close apps using Reiya files, then retry refund cleanup".into())
-    } else {
-        #[cfg(windows)]
-        if m.permissions().readonly() {
-            let mut perms = m.permissions();
-            perms.set_readonly(false);
-            fs::set_permissions(path, perms)
-                .map_err(|_| "Refund erasure could not unlock a file")?;
-        }
-        fs::remove_file(path)
-            .map_err(|_| "Close apps using Reiya files, then retry refund cleanup".into())
-    }
+    atomic_write(&refund_marker(), format!("completed:{removed}"))
+        .map_err(|_| "Could not save the refund state")?;
+    Ok(removed)
 }
-fn erase_managed_roots(app: &PathBuf, boot: &PathBuf) -> Result<(), String> {
-    let legacy_app = app.with_file_name(storage_paths::LEGACY_DATA_FOLDER);
-    let legacy_boot = boot.with_file_name(storage_paths::LEGACY_DATA_FOLDER);
-    let roots = [app, boot, &legacy_app, &legacy_boot];
-    for (index, root) in roots.iter().enumerate() {
-        verified_erasure_root(root)?;
-        if roots[..index].iter().any(|other| root.starts_with(other) || other.starts_with(root)) {
-            return Err("Refund erasure roots overlap".into());
-        }
-    }
-    // Preserve the active retry journal and key until every other managed entry is removed.
-    for root in roots {
-        if !root.exists() {
-            continue;
-        }
-        for e in fs::read_dir(root).map_err(|_| "Refund erasure directory read failed")? {
-            let path = e.map_err(|_| "Refund erasure entry read failed")?.path();
-            if root == app
-                && matches!(
-                    path.file_name().and_then(|n| n.to_str()),
-                    Some("seisen-premium-refund-erasure.pending" | "premium-credentials.dpapi")
-                )
-            {
-                continue;
-            }
-            remove_managed_entry(&path, root)?;
-        }
-    }
-    let key = app.join("premium-credentials.dpapi");
-    if key.exists() {
-        fs::remove_file(key).map_err(|_| "Refund erasure could not remove Premium credentials")?;
-    }
-    Ok(())
-}
+
+/// Moves a refunded licence to the Free plan. Settings and the accounts that fit stay as they are.
 #[tauri::command]
-pub async fn premium_refund_check() -> Result<Value, String> {
+pub async fn premium_refund_check(app: AppHandle) -> Result<Value, String> {
+    let (removed, changed) = match refund_check().await? {
+        Some(result) => result,
+        None => return Ok(json!({"refunded":false})),
+    };
+    if changed {
+        let _ = app.emit("accounts-updated", ());
+    }
+    Ok(json!({"refunded":true,"removed":removed,"limit":FREE_ACCOUNT_LIMIT}))
+}
+/// The number of removed accounts and whether they were removed just now, or None without a refund.
+async fn refund_check() -> Result<Option<(usize, bool)>, String> {
+    if let Some(removed) = finished_refund() {
+        return Ok(Some((removed, false)));
+    }
     let marker = refund_marker();
-    if marker.exists() && fs::read_to_string(&marker).unwrap_or_default() == "completed" {
-        return Ok(json!({"erased":true}));
+    if fs::read_to_string(&marker).is_ok_and(|s| s == "completed") {
+        // Left by a version that handled the refund itself.
+        return premium_refund_ack().map(|_| None);
     }
     if !marker.exists() {
         if !credentials_path().exists() {
-            return Ok(json!({"erased":false}));
+            return Ok(None);
         }
         let c = load_credentials()?;
-        let result = match api(
+        // Offline or server trouble is never taken for a refund; the next check asks again.
+        let Ok(result) = api(
             "action=refund-status",
             reqwest::Method::POST,
             Some(json!({"key":c.key})),
             None,
         )
         .await
-        {
-            Ok(v) => v,
-            Err(_) => return Ok(json!({"erased":false,"check_unavailable":true})),
+        else {
+            return Ok(None);
         };
         if result["refunded"] != true || result["erase_local_data"] != true {
-            return Ok(json!({"erased":false}));
+            return Ok(None);
         }
-        atomic_write(&marker, b"pending")
-            .map_err(|_| "Could not save refund erasure journal")?;
+        atomic_write(&marker, b"pending").map_err(|_| "Could not save the refund state")?;
     }
-    let _guard = OPERATION
-        .lock()
-        .map_err(|_| "Refund operation lock failed")?;
-    // No relative fallback roots: a missing OS directory never authorizes deletion.
-    let roaming = std::env::var("APPDATA").map_err(|_| "Refund erasure requires APPDATA")?;
-    let local =
-        std::env::var("LOCALAPPDATA").map_err(|_| "Refund erasure requires LOCALAPPDATA")?;
-    erase_managed_roots(
-        &PathBuf::from(roaming).join(storage_paths::DATA_FOLDER),
-        &PathBuf::from(local).join(storage_paths::DATA_FOLDER),
-    )?;
-    *VAULT_KEY.lock().map_err(|_| "Vault state lock failed")? = None;
-    atomic_write(&marker, b"completed")
-        .map_err(|_| "Could not finalize refund erasure journal")?;
-    Ok(json!({"erased":true}))
+    let removed = blocking(apply_refund).await??;
+    Ok(Some((removed, true)))
 }
 #[tauri::command]
 pub fn premium_refund_ack() -> Result<(), String> {
@@ -354,14 +334,14 @@ pub fn premium_refund_ack() -> Result<(), String> {
     if !p.exists() {
         return Ok(());
     }
-    if fs::read_to_string(&p).unwrap_or_default() != "completed" {
-        return Err("Refund cleanup is still pending".into());
+    if !fs::read_to_string(&p).unwrap_or_default().starts_with("completed") {
+        return Err("The refund is still being applied".into());
     }
-    fs::remove_file(p).map_err(|_| "Refund cleanup acknowledgement failed".into())
+    fs::remove_file(p).map_err(|_| "Could not save the refund state".into())
 }
 async fn authenticate(c: &Credentials, name: &str) -> Result<Authorization, String> {
-    if refund_marker().exists() {
-        return Err("Refund data deletion is pending".into());
+    if refund_marker().exists() && finished_refund().is_none() {
+        return Err("A refund is still being applied. Try again in a minute.".into());
     }
     let v = api(
         "action=activate",
@@ -441,6 +421,8 @@ fn allowed_file(name: &str) -> bool {
             && !n.contains('/')
             && !n.contains('\\')
             && !n.starts_with('.')
+            // Damaged copies that older versions set aside; they are not valid JSON.
+            && !n.starts_with("accounts.corrupt-")
             && !matches!(n, "security.json" | "session_tracker.json")
             && !n.starts_with("premium")
             && n.len() < 100;
@@ -684,7 +666,7 @@ pub fn apply_pending_restore() -> Result<(), String> {
         return Ok(());
     }
     let _guard = OPERATION.lock().map_err(|_| "Restore lock failed")?;
-    let plain = browser_extractor::dpapi_decrypt_bytes(
+    let plain = unprotect(
         &fs::read(&pending).map_err(|_| "Restore staging read failed")?,
     )?;
     let s: Snapshot = serde_json::from_slice(&plain).map_err(|_| "Invalid staged restore")?;
@@ -893,7 +875,7 @@ mod tests {
             fs::write(accounts_path(), serde_json::to_vec(&vec![account]).unwrap()).unwrap();
             fs::write(app.join("settings.json"), b"{\"free_mode_test\":true}").unwrap();
             fs::write(boot.join("fastflags.json"), b"{}").unwrap();
-            assert_eq!(premium_refund_check().await.unwrap()["erased"], false);
+            assert!(refund_check().await.unwrap().is_none());
             fs::write(
                 root.join("fixture-device.json"),
                 serde_json::to_vec(&json!({"device_id":load_credentials().unwrap().device_id}))
@@ -917,14 +899,13 @@ mod tests {
             .unwrap();
             println!("PASS paid Sandbox key: native activation, synthetic credential encryption, actual cloud upload and ownership-scoped metadata sync");
         } else {
-            assert_eq!(premium_refund_check().await.unwrap()["erased"], true);
-            assert!(!accounts_path().exists());
-            assert!(!app.join("settings.json").exists());
-            assert!(!boot.join("fastflags.json").exists());
+            assert_eq!(refund_check().await.unwrap(), Some((0, true)));
+            assert_eq!(load_stored().len(), 1);
+            assert!(app.join("settings.json").exists());
+            assert!(boot.join("fastflags.json").exists());
             assert!(!credentials_path().exists());
-            assert_eq!(fs::read_to_string(refund_marker()).unwrap(), "completed");
             premium_refund_ack().unwrap();
-            println!("PASS paid Sandbox refund: connected native command erased isolated accounts/settings/bootstrapper/activation and acknowledged journal");
+            println!("PASS paid Sandbox refund: activation removed, accounts within the Free limit and settings kept");
         }
     }
 
@@ -951,89 +932,65 @@ mod tests {
                 protect(&serde_json::to_vec(&c).unwrap()).unwrap(),
             )
             .unwrap();
-            fs::write(app.join("accounts.json"), b"synthetic fixture account").unwrap();
+            let accounts: Vec<_> = (1..=25).map(|id| test_support::account(id, "cookie")).collect();
+            write_stored_unlocked(&accounts).unwrap();
             fs::write(boot.join("fastflags.json"), b"{}").unwrap();
         }
-        let value = premium_refund_check().await.unwrap();
-        assert_eq!(value["erased"], expected);
+        let result = refund_check().await.unwrap();
+        assert!(boot.join("fastflags.json").exists());
         if expected {
-            assert!(!app.join("accounts.json").exists());
+            assert_eq!(result, Some((5, true)));
+            assert_eq!(load_stored().len(), FREE_ACCOUNT_LIMIT);
             assert!(!credentials_path().exists());
-            assert!(!boot.join("fastflags.json").exists());
-            assert_eq!(fs::read_to_string(refund_marker()).unwrap(), "completed");
             premium_refund_ack().unwrap();
             assert!(!refund_marker().exists());
-            println!("PASS connected native command: confirmed refund erased isolated local data, removed credentials, and acknowledged retry journal");
         } else {
-            assert_eq!(
-                fs::read(app.join("accounts.json")).unwrap(),
-                b"synthetic fixture account"
-            );
+            assert_eq!(result, None);
+            assert_eq!(load_stored().len(), 25);
             assert!(credentials_path().exists());
-            assert!(boot.join("fastflags.json").exists());
-            println!(
-                "PASS connected native command: expired subscription preserved isolated local data"
-            );
         }
     }
 
     #[test]
-    fn premium_refund_erasure_fixture() {
-        let fixture = std::env::temp_dir().join(format!("reiya-refund-erasure-{}", random_hex()));
-        let app = fixture.join("app").join(storage_paths::DATA_FOLDER);
-        let boot = fixture.join("boot").join(storage_paths::DATA_FOLDER);
-        let legacy_app = app.with_file_name(storage_paths::LEGACY_DATA_FOLDER);
-        let legacy_boot = boot.with_file_name(storage_paths::LEGACY_DATA_FOLDER);
-        let outside = fixture.join("outside");
-        for p in [&app, &boot, &legacy_app, &legacy_boot, &outside] {
-            fs::create_dir_all(p).unwrap();
+    fn a_refund_only_removes_accounts_over_the_free_limit() {
+        let _dir = test_support::TempAppData::new();
+        let mut accounts: Vec<_> = (1..=25).map(|id| {
+            let mut a = test_support::account(id, &format!("cookie{id}"));
+            a.added_at = Utc::now() - chrono::Duration::days(100 - id);
+            a
+        }).collect();
+        accounts.reverse(); // the user's own order must not decide who stays
+        write_stored_unlocked(&accounts).unwrap();
+        daily_backup::back_up("2026-01-01").unwrap();
+        fs::write(data_dir().join("settings.json"), "{}").unwrap();
+        fs::write(credentials_path(), "key").unwrap();
+        fs::write(refund_marker(), "pending").unwrap();
+
+        assert_eq!(apply_refund().unwrap(), 5);
+        let ids: Vec<_> = load_stored().iter().map(|a| a.user_id).collect();
+        assert_eq!(ids, (1..=20).rev().collect::<Vec<_>>());
+        assert_eq!(decrypt_cookie(&load_stored()[0].encrypted_cookie).unwrap(), "cookie20");
+        assert!(data_dir().join("settings.json").exists());
+        assert!(!credentials_path().exists());
+        for copy in ["accounts.json.bak", "backups/2026-01-01/accounts.json"] {
+            let list: Vec<StoredAccount> =
+                serde_json::from_str(&fs::read_to_string(data_dir().join(copy)).unwrap()).unwrap();
+            assert_eq!(list.len(), 20, "{copy}");
         }
-        fs::write(app.join("accounts.json"), b"synthetic account").unwrap();
-        fs::write(app.join("settings.json"), b"free-mode settings").unwrap();
-        fs::write(
-            app.join("premium-credentials.dpapi"),
-            b"fixture credentials",
-        )
-        .unwrap();
-        fs::write(app.join("seisen-premium-refund-erasure.pending"), b"pending").unwrap();
-        fs::create_dir_all(app.join("login_profiles/test")).unwrap();
-        fs::write(app.join("login_profiles/test/cookie"), b"fixture profile").unwrap();
-        fs::write(boot.join("fastflags.json"), b"{}").unwrap();
-        fs::write(legacy_app.join("accounts.json"), b"legacy account").unwrap();
-        fs::write(legacy_boot.join("fastflags.json"), b"{}").unwrap();
-        fs::write(outside.join("keep.txt"), b"unrelated data").unwrap();
-        #[cfg(windows)]
-        {
-            let link = app.join("linked-outside");
-            let result = std::process::Command::new("cmd")
-                .args(["/D", "/C", "mklink", "/J"])
-                .arg(&link)
-                .arg(&outside)
-                .output()
-                .unwrap();
-            assert!(
-                result.status.success(),
-                "junction fixture creation failed: {} {}",
-                String::from_utf8_lossy(&result.stdout),
-                String::from_utf8_lossy(&result.stderr)
-            );
-        }
-        erase_managed_roots(&app, &boot).unwrap();
-        assert_eq!(
-            fs::read(outside.join("keep.txt")).unwrap(),
-            b"unrelated data"
-        );
-        assert_eq!(fs::read_dir(&app).unwrap().count(), 1);
-        assert!(app.join("seisen-premium-refund-erasure.pending").exists());
-        assert_eq!(fs::read_dir(&boot).unwrap().count(), 0);
-        assert_eq!(fs::read_dir(&legacy_app).unwrap().count(), 0);
-        assert_eq!(fs::read_dir(&legacy_boot).unwrap().count(), 0);
-        erase_managed_roots(&app, &boot).unwrap();
-        assert!(verified_erasure_root(&fixture).is_err());
-        assert!(erase_managed_roots(&app, &app).is_err());
-        assert!(remove_managed_entry(&outside, &app).is_err());
-        println!("PASS native refund erasure: all managed fixture files removed; journal retained; retry idempotent; outside data and junction target preserved; invalid roots rejected");
-        fs::remove_dir_all(fixture).unwrap();
+        assert_eq!(apply_refund().unwrap(), 5, "the notice stays until it is acknowledged");
+        premium_refund_ack().unwrap();
+        assert_eq!(finished_refund(), None);
+        assert_eq!(remove_accounts_over_free_limit().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_refund_keeps_everything_when_the_list_is_unreadable() {
+        let _dir = test_support::TempAppData::new();
+        fs::write(accounts_path(), "[{ broken").unwrap();
+        fs::write(refund_marker(), "pending").unwrap();
+        assert!(apply_refund().is_err());
+        assert_eq!(fs::read_to_string(accounts_path()).unwrap(), "[{ broken");
+        assert!(finished_refund().is_none());
     }
 
     #[test]
@@ -1119,7 +1076,7 @@ mod tests {
         let secret = b"synthetic-test-key-no-user-data";
         let a = protect(secret).unwrap();
         assert_ne!(a, secret);
-        assert_eq!(browser_extractor::dpapi_decrypt_bytes(&a).unwrap(), secret);
+        assert_eq!(unprotect(&a).unwrap(), secret);
     }
 
     #[tokio::test]

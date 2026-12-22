@@ -107,9 +107,9 @@ export type PresetId = "maxAlts" | "balanced" | "defaults";
 export const PRESETS: { id: PresetId; name: string; blurb: string; facts: string[]; values: Partial<Perf>; perClient: [mb: number, cores: number] }[] = [
   {
     id: "maxAlts",
-    name: "Farm mode",
-    blurb: "Fit as many accounts as your PC can hold.",
-    facts: ["Frames limited to 10", "Graphics turned right down", "Small windows", "Alts start hidden", "Alts get 25% CPU", "Less CPU each as you add more", "Memory freed every 15 min"],
+    name: "ui_farm_mode",
+    blurb: "ui_fit_as_many_accounts_as_your",
+    facts: ["ui_frames_limited_to_10", "ui_graphics_turned_right_down", "ui_small_windows", "ui_alts_start_hidden", "ui_alts_get_25_cpu", "ui_less_cpu_each_as_you_add", "ui_memory_freed_every_15_min"],
     perClient: [600, 0.1],
     values: {
       fpsCap: 10, lowGraphics: true, lighterRendering: true, msaa: "x1", texture: "lowest", renderMode: "default",
@@ -120,9 +120,9 @@ export const PRESETS: { id: PresetId; name: string; blurb: string; facts: string
   },
   {
     id: "balanced",
-    name: "Everyday",
-    blurb: "Smooth enough to play, light on your PC.",
-    facts: ["Frames limited to 30", "Graphics turned right down", "Windows stay open", "Alts get 50% CPU", "Memory freed every 30 min"],
+    name: "ui_everyday",
+    blurb: "ui_smooth_enough_to_play_light_on",
+    facts: ["ui_frames_limited_to_30", "ui_graphics_turned_right_down", "ui_windows_stay_open", "ui_alts_get_50_cpu", "ui_memory_freed_every_30_min"],
     perClient: [900, 0.3],
     values: {
       fpsCap: 30, lowGraphics: true, lighterRendering: true, msaa: "x1", texture: "lowest", renderMode: "default",
@@ -133,9 +133,9 @@ export const PRESETS: { id: PresetId; name: string; blurb: string; facts: string
   },
   {
     id: "defaults",
-    name: "Untouched",
-    blurb: "Roblox runs the way you set it up.",
-    facts: ["Frame rate unchanged", "Your own graphics", "Windows stay open", "No CPU limits"],
+    name: "ui_untouched",
+    blurb: "ui_roblox_runs_the_way_you_set",
+    facts: ["ui_frame_rate_unchanged", "ui_your_own_graphics", "ui_windows_stay_open", "ui_no_cpu_limits"],
     perClient: [1400, 0.9],
     values: {
       fpsCap: 0, lowGraphics: false, lighterRendering: false, minimizeOnLaunch: false, tinyOnLaunch: false,

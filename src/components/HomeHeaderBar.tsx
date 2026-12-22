@@ -118,7 +118,7 @@ export const HomeHeaderBar: FC<{
                   onClick={() => { setMoreOpen(false); item.onClick(); }}
                   style={{
                     width: "100%", display: "flex", alignItems: "center", gap: 11, padding: "9px 10px",
-                    borderRadius: 8, border: "none", background: "transparent", cursor: "pointer", textAlign: "left",
+                    borderRadius: 8, border: "none", background: "transparent", cursor: "pointer", textAlign: "start",
                   }}
                   onMouseEnter={e => (e.currentTarget.style.background = "var(--g05)")}
                   onMouseLeave={e => (e.currentTarget.style.background = "transparent")}

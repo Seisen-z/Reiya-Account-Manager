@@ -58,7 +58,7 @@ export const AccountsToolbar: FC<{
           onBlur={e => e.currentTarget.style.borderColor = "var(--g06)"}
         />
         {search ? (
-          <button onClick={() => setSearch("")} aria-label="Clear search"
+          <button onClick={() => setSearch("")} aria-label={t("ui_clear_search")}
             style={{ position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", width: 22, height: 22, border: "none", background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}>
             <XIcon size={12} color="var(--t3)" />
           </button>

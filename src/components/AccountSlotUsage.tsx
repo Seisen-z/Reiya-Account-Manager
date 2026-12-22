@@ -16,11 +16,11 @@ export function AccountSlotUsage({ used, limit, premium, plan, compact = false }
   const known: PlanId | null = plan ?? (premium === false ? "free" : null);
   const full = used >= limit;
   const upgrade = full && known !== "business"
-    ? <Link to="/premium" style={{ color: "var(--accent)", textDecoration: "underline" }}>Upgrade</Link>
+    ? <Link to="/premium" style={{ color: "var(--accent)", textDecoration: "underline" }}>{t("ui_upgrade")}</Link>
     : null;
   return (
     <div style={{ fontSize: 10, fontWeight: 600, color: full ? "#FB923C" : "var(--t2)", marginTop: 3, textAlign: "right" }}>
-      {Number.isFinite(limit) ? `${used} of ${limit} accounts` : `${used} accounts · Unlimited`}{known ? ` · ${PLANS[known].name}` : ""}
+      {Number.isFinite(limit) ? t("ui_of_accounts").replace("{1}", String(used)).replace("{2}", String(limit)) : t("ui_accounts_no_limit").replace("{1}", String(used))}{known ? ` · ${PLANS[known].name}` : ""}
       {compact && upgrade && <> · {upgrade}</>}
       {full && !compact && (
         <div style={{ fontWeight: 500, color: "var(--t3)", marginTop: 1 }}>

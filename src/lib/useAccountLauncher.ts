@@ -56,6 +56,19 @@ async function launchAccount(options: LaunchOptions) {
   }
 }
 
+/** Closes an account's Roblox and joins the same game again. */
+export async function rejoinAccount(pid: number, userId: number) {
+  const pending: LaunchFeedback = { phase: "launching" };
+  publish(new Map(feedback).set(userId, pending));
+  try {
+    await invoke("rejoin_session", { pid });
+    if (feedback.get(userId) === pending) publish(new Map(feedback).set(userId, { phase: "requested" }));
+  } catch (error) {
+    if (feedback.get(userId) === pending) forgetAccountLaunch(userId);
+    throw error;
+  }
+}
+
 async function retryLaunch(userId: number) {
   const last = feedback.get(userId);
   if (last?.phase === "failed") await launchAccount(last.options).catch(() => {});

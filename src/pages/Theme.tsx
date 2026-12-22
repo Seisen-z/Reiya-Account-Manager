@@ -1,3 +1,4 @@
+import { useLanguage } from "../context/LanguageContext";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { THEMES, useTheme, type Theme } from "../context/ThemeContext";
@@ -17,6 +18,7 @@ function formatHolidayDates({ start, end }: HolidayEvent) {
 }
 
 export default function ThemePage() {
+  const { t } = useLanguage();
   const { activeTheme, setTheme, automatic, useAutomaticTheme, calendarDate } = useTheme();
   const toast = useToast();
   const [tab, setTab] = useState<Tab>(() =>
@@ -39,16 +41,16 @@ export default function ThemePage() {
       setSaved(true);
       setTimeout(() => setSaved(false), 1800);
     } catch (e) {
-      toast.error(`Failed to save theme: ${e}`);
+      toast.error(t("ui_failed_to_save_theme").replace("{1}", String(e)));
     } finally { setSaving(false); }
   };
 
-  const filtered = THEMES.filter(t => tab === "seasonal" ? t.seasonal : !t.seasonal && t.category === tab);
-  const sections: [Tab, string][] = [["dark", "Dark"], ["light", "Light"], ["seasonal", "Seasonal"]];
+  const filtered = THEMES.filter(theme => tab === "seasonal" ? theme.seasonal : !theme.seasonal && theme.category === tab);
+  const sections: [Tab, string][] = [["dark", t("ui_dark")], ["light", t("ui_light")], ["seasonal", t("ui_seasonal")]];
 
   return (
     <div className="settings">
-      <nav className="settings-nav" aria-label="Theme categories">
+      <nav className="settings-nav" aria-label={t("ui_theme_categories")}>
         {sections.map(([id, label]) => (
           <button key={id} className={`settings-nav-item ${tab === id ? "active" : ""}`} onClick={() => setTab(id)}>{label}</button>
         ))}
@@ -57,20 +59,20 @@ export default function ThemePage() {
       <div className="settings-body scroll" style={{ flex: 1, overflowY: "auto" }}>
         <div className="settings-head">
           <div>
-            <h1>Theme</h1>
-            <p>Changes apply straight away.</p>
+            <h1>{t("theme")}</h1>
+            <p>{t("ui_changes_apply_straight_away")}</p>
           </div>
-          <span className="row-desc" role="status">{saving ? "Saving…" : saved ? "Saved" : activeTheme.name}</span>
+          <span className="row-desc" role="status">{saving ? t("saving") : saved ? t("ui_saved") : activeTheme.name}</span>
         </div>
 
         <div className="settings-group">
           <div className="setting-row">
             <div style={{ minWidth: 0 }}>
-              <div className="row-title">Holiday themes</div>
-              <div className="row-desc">{automatic ? (holiday ? `${holiday.name} is on now.` : "Switches for holidays, then back to your theme.") : "Off. Your chosen theme stays during holidays."}</div>
+              <div className="row-title">{t("ui_holiday_themes")}</div>
+              <div className="row-desc">{automatic ? (holiday ? t("ui_is_on_now").replace("{1}", String(holiday.name)) : t("ui_switches_for_holidays_then_back_to")) : t("ui_off_your_chosen_theme_stays_during")}</div>
             </div>
             <div className="row-actions">
-              <button className="btn btn-ghost" onClick={useAutomaticTheme} disabled={automatic}>{automatic ? "On" : "Turn on"}</button>
+              <button className="btn btn-ghost" onClick={useAutomaticTheme} disabled={automatic}>{automatic ? t("ui_on") : t("ui_turn_on")}</button>
             </div>
           </div>
         </div>
@@ -83,15 +85,15 @@ export default function ThemePage() {
 
         {tab === "seasonal" && (
           <section>
-            <h2 style={{ fontSize: 13, fontWeight: 800, marginBottom: 4 }}>Holiday dates, {year}</h2>
+            <h2 style={{ fontSize: 13, fontWeight: 800, marginBottom: 4 }}>{t("ui_holiday_dates").replace("{1}", String(year))}</h2>
             {schedule.map(event => (
               <div key={event.name} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "8px 0", borderBottom: "1px solid var(--border)", fontSize: 12 }}>
                 <span>{event.name}</span>
                 <span style={{ color: "var(--t2)" }}>{formatHolidayDates(event)}</span>
               </div>
             ))}
-            <p className="row-desc" style={{ marginTop: 10 }}>Uses your computer’s local date. Lunar New Year takes priority over Valentine’s Day on a shared date, and Easter takes priority over Earth Day. Easter uses the Gregorian calendar. Lunar New Year uses Hong Kong Observatory dates.</p>
-            {!lunarNewYearDate(year) && <p className="row-desc">Lunar New Year automatic dates cover 2026–2100. Outside that range, its manual theme remains available.</p>}
+            <p className="row-desc" style={{ marginTop: 10 }}>{t("ui_uses_your_computers_local_date_lunar")}</p>
+            {!lunarNewYearDate(year) && <p className="row-desc">{t("ui_lunar_new_year_automatic_dates_cover")}</p>}
           </section>
         )}
       </div>
@@ -104,7 +106,7 @@ function ThemeCard({ theme, active, onSelect }: { theme: Theme; active: boolean;
   const v = theme.vars;
   return (
     <button aria-label={`${theme.name} theme`} aria-pressed={active} onClick={onSelect}
-      style={{ background: "none", border: "none", padding: 0, cursor: "pointer", textAlign: "left", color: "var(--t1)", font: "inherit" }}>
+      style={{ background: "none", border: "none", padding: 0, cursor: "pointer", textAlign: "start", color: "var(--t1)", font: "inherit" }}>
       <div style={{ position: "relative", height: 104, borderRadius: 12, overflow: "hidden", background: v["--bg"], border: `2px solid ${active ? "var(--accent)" : "var(--border)"}` }}>
         {theme.artwork && <img src={theme.artwork} alt="" style={{ position: "absolute", bottom: 0, right: 0, width: "100%", pointerEvents: "none" }} />}
         <div style={{ position: "absolute", left: 10, right: 10, top: 10, height: 14, borderRadius: 5, background: v["--surface-2"] }} />

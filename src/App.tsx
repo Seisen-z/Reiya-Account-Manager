@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { BrowserRouter, Navigate, Routes, Route, useLocation } from "react-router-dom";
 import TopBar       from "./components/TopBar";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import Home         from "./pages/Home";
 import Accounts     from "./pages/Accounts";
 const AccountGenerator = lazy(() => import("./pages/AccountGenerator"));
@@ -26,6 +27,9 @@ import { SavedGamesProvider } from "./context/SavedGamesContext";
 import { UpdateWatcher } from "./components/UpdateWatcher";
 import { UpdateProvider } from "./context/UpdateContext";
 import { useLanguage } from "./context/LanguageContext";
+import { applyDisplay } from "./lib/display";
+import { LoginQueueBar } from "./components/LoginQueueBar";
+import { QuickSearch } from "./components/QuickSearch";
 
 const PAGE_LABELS: Record<string, string> = {
   "/":             "On Home",
@@ -41,6 +45,7 @@ const PAGE_LABELS: Record<string, string> = {
 };
 
 function AppContent() {
+  const { t } = useLanguage();
   const location = useLocation();
   const isProgressWindow = location.pathname === "/launch-progress";
 
@@ -65,7 +70,8 @@ function AppContent() {
       <TopBar />
       <div className="app-body">
         <main className="main">
-          <Suspense fallback={<p role="status" style={{ padding: 28, color: "var(--t2)" }}>Loading page…</p>}>
+          <ErrorBoundary resetKey={location.pathname}>
+          <Suspense fallback={<p role="status" style={{ padding: 28, color: "var(--t2)" }}>{t("ui_loading")}</p>}>
           <Routes>
             <Route path="/"             element={<Home />} />
             <Route path="/accounts"     element={<Accounts />} />
@@ -81,6 +87,7 @@ function AppContent() {
             <Route path="*"             element={<Navigate to="/" replace />} />
           </Routes>
           </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
     </div>
@@ -91,7 +98,7 @@ function AppInner() {
   const { t, setLanguage } = useLanguage();
   const { hydrateTheme } = useTheme();
   const [ready, setReady] = useState(false);
-    const [refundCleanupError,setRefundCleanupError]=useState("");
+  const [startError, setStartError] = useState("");
   const [onboardingDone, setOnboardingDone] = useState(
     () => localStorage.getItem("reiya_onboarding_v1") === "done"
   );
@@ -105,8 +112,6 @@ function AppInner() {
 
   useEffect(() => {
     const restorePreferences=async()=>{
-      const refund=await invoke<{erased:boolean}>("premium_refund_check");
-      if(refund.erased){localStorage.clear();sessionStorage.clear();await invoke("premium_refund_ack");await invoke("premium_restart");return;}
       const preferences=await invoke<Record<string,string>|null>("premium_restore_preferences",{acknowledge:false});
       if(preferences){
         applyRestoredPreferences(preferences);
@@ -124,16 +129,16 @@ function AppInner() {
       if (secMode !== "password") setVaultUnlocked(true);
       if (settings?.Language) setLanguage(settings.Language);
       hydrateTheme(settings?.ThemeName);
+      applyDisplay(settings ?? {});
       if (settings?.AppLockEnabled) setLocked(true);
       if (settings?.AppLockOnMinimize) setLockOnMinimize(true);
       localStorage.setItem("reiya_use_bootstrapper", settings?.UseBootstrapperLaunch !== false ? "true" : "false");
       const rpcEnabled = settings?.DiscordRpcEnabled !== false;
       localStorage.setItem("reiya_discord_rpc_enabled", rpcEnabled ? "true" : "false");
       if (rpcEnabled) invoke("start_discord_rpc").catch(() => {});
-    }).catch(e=>setRefundCleanupError(String(e)));
+    }).catch(e => setStartError(String(e)));
   }, []);
 
-  useEffect(()=>{let running=false;const timer=setInterval(async()=>{if(running)return;running=true;try{const r=await invoke<{erased:boolean}>("premium_refund_check");if(r.erased){setReady(false);localStorage.clear();sessionStorage.clear();await invoke("premium_refund_ack");await invoke("premium_restart");}}catch(e){setRefundCleanupError(String(e));}finally{running=false;}},60000);return()=>clearInterval(timer);},[]);
   // Presence heartbeat — powers the "online now" count shown in the top bar
   useEffect(() => {
     invoke("send_heartbeat").catch(() => {});
@@ -148,7 +153,7 @@ function AppInner() {
     return () => { if (unlisten) unlisten(); };
   }, [lockOnMinimize]);
 
-  if(refundCleanupError)return <main style={{padding:40}}><h2>Refund data cleanup needs attention</h2><p>{refundCleanupError}</p><p>Close Roblox and any windows using Reiya files, then restart Reiya to retry.</p><button onClick={()=>invoke("premium_restart")}>Restart and retry</button></main>;
+  if (startError) return <main style={{ padding: 40 }}><h2>Reiya could not finish starting</h2><p>{startError}</p><p>{t("ui_close_roblox_and_any_windows_using")}</p><button onClick={() => invoke("premium_restart")}>{t("ui_restart_and_retry")}</button></main>;
   if (!ready) {
     return (
       <div style={{
@@ -186,6 +191,8 @@ function AppInner() {
             <Onboarding onDone={() => setOnboardingDone(true)} />
           )}
           {!needsVaultUnlock && <AppContent />}
+          {!needsVaultUnlock && !locked && <RefundNotice />}
+          {!needsVaultUnlock && !locked && securitySetupDone && onboardingDone && <><QuickSearch /><LoginQueueBar /></>}
         </ConfirmProvider>
         </SavedGamesProvider>
       </BootstrapperProvider>
@@ -194,6 +201,7 @@ function AppInner() {
 }
 
 import { ConfirmProvider } from "./components/ConfirmDialog";
+import { RefundNotice } from "./components/RefundNotice";
 import { LanguageProvider } from "./context/LanguageContext";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { ToastProvider } from "./components/Toast";

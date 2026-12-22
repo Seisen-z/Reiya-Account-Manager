@@ -5,8 +5,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { FaDiscord, FaTiktok, FaYoutube } from "react-icons/fa6";
 import {
-  LuCheck, LuChevronDown, LuCrown, LuDownload, LuGauge, LuRefreshCw, LuGlobe, LuHeart, LuHouse, LuLayoutGrid, LuMonitor,
-  LuPalette, LuScrollText, LuSettings, LuUserPlus, LuUsers, LuWrench,
+  LuCheck, LuChevronDown, LuCrown, LuDownload, LuGamepad2, LuGauge, LuRefreshCw, LuGlobe, LuHeart, LuHouse, LuLayoutGrid, LuMonitor,
+  LuPalette, LuScrollText, LuSearch, LuSettings, LuUserPlus, LuUsers, LuWrench,
 } from "react-icons/lu";
 import type { IconType } from "react-icons";
 import { useUpdate } from "../context/UpdateContext";
@@ -14,6 +14,7 @@ import { useLanguage } from "../context/LanguageContext";
 import RateBanner from "./RateBanner";
 import Tooltip from "./ui/Tooltip";
 import { openKofi } from "./KofiButton";
+import { openQuickSearch } from "./QuickSearch";
 
 interface RatingStats { average: number; count: number; }
 interface NavEntry { to: string; id: string; Icon: IconType; }
@@ -38,6 +39,8 @@ const SIDE_TABS: NavEntry[] = [
 ];
 
 const SETTINGS_TAB: NavEntry = { to: "/settings", id: "settings", Icon: LuSettings };
+
+export const ALL_TABS = [...MAIN_TABS, ...TOOL_TABS, SETTINGS_TAB, ...SIDE_TABS];
 
 const DISCORD_URL = "https://discord.gg/F4sAf6z8Ph";
 
@@ -74,12 +77,12 @@ export default function TopBar() {
     return () => { cancelled = true; };
   }, []);
 
-  const [liveCount, setLiveCount] = useState<number | null>(null);
+  const [live, setLive] = useState<{ online: number; running: number | null } | null>(null);
   useEffect(() => {
     let cancelled = false;
     const fetchCount = () => {
-      invoke<number>("get_live_count")
-        .then(count => { if (!cancelled) setLiveCount(count); })
+      invoke<{ online: number; running: number | null }>("get_live_count")
+        .then(count => { if (!cancelled) setLive(count); })
         .catch(() => {});
     };
     fetchCount();
@@ -134,12 +137,17 @@ export default function TopBar() {
             </>
           )}
         </Menu>
-        {liveCount !== null && (
-          <Tooltip content={`${liveCount} ${t("online_now")}`} position="bottom">
+        {live && (
+          <Tooltip content={`${live.online} ${t("online_now")}`} position="bottom">
             <span className="topbar-live">
               <span style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--green)" }} />
-              {liveCount}
+              {live.online}
             </span>
+          </Tooltip>
+        )}
+        {live && live.running !== null && (
+          <Tooltip content={t("running_everywhere").replace("{n}", String(live.running))} position="bottom">
+            <span className="topbar-live"><LuGamepad2 size={14} /> {live.running}</span>
           </Tooltip>
         )}
         <span className="topbar-sep" />
@@ -179,12 +187,15 @@ export default function TopBar() {
         <button
           className={`topbar-status${hasUpdate ? " has-update" : ""}`}
           disabled={checking || status === "starting"}
-          title={hasUpdate ? `Reiya ${targetVersion} is available. Click to update.` : `Reiya ${currentVersion ?? ""}. Click to check for updates.`}
+          title={hasUpdate ? t("update_tip").replace("{v}", targetVersion ?? "") : t("update_check_tip").replace("{v}", currentVersion ?? "")}
           onClick={() => { if (hasUpdate) startUpdate(); else void checkNow(); }}
         >
           {hasUpdate ? <LuDownload size={13} /> : checking ? <LuRefreshCw size={13} style={{ animation: "spin 1s linear infinite" }} /> : <LuCheck size={13} />}
-          <span className="topbar-hide-narrow">{hasUpdate ? `Update v${targetVersion}` : checking ? t("checking") : t("up_to_date")}</span>
+          <span className="topbar-hide-narrow">{hasUpdate ? `${t("update_btn")} v${targetVersion}` : checking ? t("checking") : t("up_to_date")}</span>
         </button>
+        <Tooltip content={`${t("search_quick")} (Ctrl+K)`} position="bottom">
+          <button className="topbar-icon" aria-label={t("search_quick")} onClick={openQuickSearch}><LuSearch size={16} /></button>
+        </Tooltip>
         {SIDE_TABS.map(({ to, id, Icon }) => (
           <Tooltip key={to} content={label(id)} position="bottom">
             <NavLink to={to} aria-label={label(id)} className={({ isActive }) => `topbar-icon${isActive ? " active" : ""}`}>
@@ -193,13 +204,13 @@ export default function TopBar() {
           </Tooltip>
         ))}
         <span className="topbar-sep" />
-        <button className="topbar-win" aria-label="Minimize" title="Minimize" onClick={() => win.minimize()}>
+        <button className="topbar-win" aria-label={t("win_minimize")} title={t("win_minimize")} onClick={() => win.minimize()}>
           <svg width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" strokeWidth="1.2"><line x1="1" y1="5" x2="9" y2="5" /></svg>
         </button>
-        <button className="topbar-win" aria-label="Maximize" title="Maximize" onClick={() => win.toggleMaximize()}>
+        <button className="topbar-win" aria-label={t("win_maximize")} title={t("win_maximize")} onClick={() => win.toggleMaximize()}>
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="1.5" y="1.5" width="7" height="7" /></svg>
         </button>
-        <button className="topbar-win topbar-win--close" aria-label="Close" title="Close" onClick={() => win.close()}>
+        <button className="topbar-win topbar-win--close" aria-label={t("close_btn")} title={t("close_btn")} onClick={() => win.close()}>
           <svg width="10" height="10" viewBox="0 0 10 10" stroke="currentColor" strokeWidth="1.2"><line x1="2" y1="2" x2="8" y2="8" /><line x1="8" y1="2" x2="2" y2="8" /></svg>
         </button>
       </div>

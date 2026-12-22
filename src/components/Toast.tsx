@@ -1,18 +1,22 @@
-import { createContext, useContext, useState, useCallback, ReactNode } from "react";
+import { createContext, useContext, useState, useCallback, useMemo, ReactNode } from "react";
 
 type ToastType = "success" | "error" | "info" | "warning";
+
+/** A button on the message, such as "Undo". Pressing it also closes the message. */
+export interface ToastAction { label: string; onClick: () => void }
 
 interface ToastItem {
   id: number;
   message: string;
   type: ToastType;
+  action?: ToastAction;
 }
 
 interface ToastCtx {
-  success: (msg: string) => void;
-  error: (msg: string) => void;
-  info: (msg: string) => void;
-  warning: (msg: string) => void;
+  success: (msg: string, action?: ToastAction) => void;
+  error: (msg: string, action?: ToastAction) => void;
+  info: (msg: string, action?: ToastAction) => void;
+  warning: (msg: string, action?: ToastAction) => void;
 }
 
 const ToastContext = createContext<ToastCtx | null>(null);
@@ -35,23 +39,23 @@ const STYLES: Record<ToastType, { bg: string; border: string; text: string; icon
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const add = useCallback((message: string, type: ToastType) => {
+  const add = useCallback((message: string, type: ToastType, action?: ToastAction) => {
     const id = ++_id;
-    setToasts(p => [...p, { id, message, type }]);
-    setTimeout(() => setToasts(p => p.filter(t => t.id !== id)), 4500);
+    setToasts(p => [...p, { id, message, type, action }]);
+    setTimeout(() => setToasts(p => p.filter(t => t.id !== id)), action ? 10000 : 4500);
   }, []);
 
-  const ctx: ToastCtx = {
-    success: m => add(m, "success"),
-    error:   m => add(m, "error"),
-    warning: m => add(m, "warning"),
-    info:    m => add(m, "info"),
-  };
+  const ctx = useMemo<ToastCtx>(() => ({
+    success: (m, a) => add(m, "success", a),
+    error:   (m, a) => add(m, "error", a),
+    warning: (m, a) => add(m, "warning", a),
+    info:    (m, a) => add(m, "info", a),
+  }), [add]);
 
   return (
     <ToastContext.Provider value={ctx}>
       {children}
-      <div style={{
+      <div role="status" style={{
         position: "fixed",
         top: 44,
         right: 14,
@@ -74,7 +78,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 gap: 10,
                 padding: "10px 14px",
                 borderRadius: 10,
-                background: s.bg,
+                background: `linear-gradient(${s.bg}, ${s.bg}), var(--modal-bg)`,
                 border: `1px solid ${s.border}`,
                 backdropFilter: "blur(12px)",
                 boxShadow: "0 4px 20px rgba(0,0,0,0.35)",
@@ -92,6 +96,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <span style={{ fontSize: 12, fontWeight: 500, color: "var(--t1)", lineHeight: 1.55, flex: 1 }}>
                 {t.message}
               </span>
+              {t.action && (
+                <button className="btn btn-ghost" style={{ padding: "3px 10px", fontSize: 11.5, fontWeight: 800, borderRadius: 8, flexShrink: 0 }} onClick={t.action.onClick}>
+                  {t.action.label}
+                </button>
+              )}
             </div>
           );
         })}

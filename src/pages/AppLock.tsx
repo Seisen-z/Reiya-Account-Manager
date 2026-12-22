@@ -1,3 +1,4 @@
+import { useLanguage } from "../context/LanguageContext";
 ﻿import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { LockIcon } from "../components/Icons";
@@ -7,6 +8,7 @@ interface Props {
 }
 
 export default function AppLock({ onUnlocked }: Props) {
+  const { t } = useLanguage();
   const [pin, setPin]         = useState("");
   const [error, setError]     = useState("");
   const [shaking, setShaking] = useState(false);
@@ -22,14 +24,14 @@ export default function AppLock({ onUnlocked }: Props) {
         onUnlocked();
       } else {
         setPin("");
-        setError("Incorrect PIN");
+        setError(t("ui_incorrect_pin"));
         setShaking(true);
         setTimeout(() => setShaking(false), 500);
         inputRef.current?.focus();
       }
-    } catch {
+    } catch (e) {
       setPin("");
-      setError("Could not verify PIN");
+      setError(String(e)); // e.g. how long to wait after too many attempts
     }
   };
 
@@ -66,9 +68,9 @@ export default function AppLock({ onUnlocked }: Props) {
 
       <div style={{ textAlign: "center" }}>
         <div style={{ fontSize: 20, fontWeight: 900, color: "var(--t1)", marginBottom: 6 }}>
-          App Locked
+          {t("ui_app_locked")}
         </div>
-        <div style={{ fontSize: 12, color: "var(--t3)" }}>Enter your 4-digit PIN to continue</div>
+        <div style={{ fontSize: 12, color: "var(--t3)" }}>{t("ui_enter_your_4_digit_pin_to")}</div>
       </div>
 
       {/* PIN dots */}

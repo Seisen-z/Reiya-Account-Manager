@@ -31,7 +31,7 @@ export const SetAccountGroupModal: FC<{
           ))}
         </div>
         <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
-          <button onClick={onClose} className="btn btn-ghost" style={{ flex: 1 }}>Cancel</button>
+          <button onClick={onClose} className="btn btn-ghost" style={{ flex: 1 }}>{t("cancel")}</button>
           <button onClick={onSave} className="btn" style={{ flex: 2, background: "#FFFFFF", color: "#000", fontWeight: 800 }}>
             {t("save_group_btn")}
           </button>

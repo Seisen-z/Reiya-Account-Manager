@@ -1,5 +1,44 @@
 # Changelog
 
+## v1.5.0 - 2026-12-23 - Major update: launch groups, quick search and safer accounts
+
+### Added
+- Launch groups: save accounts, a game and a private server together, and start them all with one click from Home.
+- Quick search (Ctrl+K): jump to any account, game, page, launch group or setting.
+- Undo: a removed account can be brought back for a few seconds.
+- Fix logins: one button opens the login window for each expired account, one after another.
+- Rejoin button under Running now: closes Roblox and joins the same game and private server again.
+- Text size and compact mode in Settings.
+- The top bar shows how many Roblox windows are open across all Reiya users. Only the number is sent, no names or games.
+- Auto-rejoin works: Reiya opens the same game and private server again when Roblox closes or crashes. Turn it on for everyone in Settings or for single accounts.
+- Daily backup works: an encrypted copy of your accounts and settings is kept for up to 7 days, and Settings can bring back accounts you removed.
+- Discord webhook works: get a message when an account starts or stops playing, or when its login expires. A Test button checks the link.
+- 11 more languages: Italian, Dutch, Polish, Arabic (right to left), Korean, Traditional Chinese, Indonesian, Malay, Thai, Vietnamese and Filipino. They were in the list before but showed English.
+- Sound alerts, launch notifications, session history limits, launch cooldown and the switch for saving passwords now do what they say.
+
+### Improved
+- Reiya starts lighter: about 30% less code to load, and translations load only when used.
+- The whole app is now translated into all 20 languages, including Bootstrapper, Performance, Windows, Premium and account settings. Only the Account Generator and combo import are still in English.
+- When a launch fails, Home says why in plain words and shows a button that fixes it: log in, open Bootstrapper or try again.
+- Settings that never did anything are gone.
+- A Premium refund no longer erases Reiya. You move to the Free plan and keep your settings and the 20 accounts you added first; only the accounts over that limit are removed.
+- Roblox downloads are checked against Roblox's own checksums before they are installed.
+- If one page fails, the rest of Reiya keeps working.
+
+### Fixed
+- Reiya could lose or overwrite saved accounts if the file could not be read or saved at that moment. Changes now either save completely or tell you they failed, and a damaged file is replaced by the last good copy.
+- Turning the password lock on or off can no longer leave accounts locked if saving fails halfway, and copies that opened without the password are removed.
+- Pasting a cookie, Place ID or account config from the clipboard works again.
+- Changing a setting could undo games you had just played or pinned.
+- Pinning a game right after installing Reiya was not saved.
+- Clearing an account's group or display name failed.
+- Closing an account from Reiya now counts its playtime.
+- Sessions started through Bloxstrap or Fishstrap are recognised more reliably.
+- Restarting an account over the memory limit brings it back to its private server.
+- Dragging accounts while searching or filtering mixed up the order of the hidden ones.
+- Reiya no longer waits forever when Roblox's servers don't answer.
+- The rating popup no longer covers the Launch button.
+
 ## v1.4.3 - 2026-12-20 - Hotfix: Roblox updates install the newest build
 
 ### Fixed

@@ -1,3 +1,4 @@
+import { useLanguage } from "../context/LanguageContext";
 import { useState, useRef, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { LockIcon, ShieldCheckIcon, CheckIcon } from "../components/Icons";
@@ -7,6 +8,7 @@ interface Props {
 }
 
 export default function SecuritySetup({ onDone }: Props) {
+  const { t } = useLanguage();
   const [choice, setChoice] = useState<"default" | "password" | null>(null);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm]   = useState("");
@@ -21,8 +23,8 @@ export default function SecuritySetup({ onDone }: Props) {
   };
 
   const finishWithPassword = async () => {
-    if (password.length < 8) { setError("Password must be at least 8 characters."); return; }
-    if (password !== confirm) { setError("Passwords don't match."); return; }
+    if (password.length < 8) { setError(t("ui_password_must_be_at_least_8")); return; }
+    if (password !== confirm) { setError(t("ui_passwords_dont_match")); return; }
     setLoading(true); setError("");
     try {
       await invoke("setup_password_lock", { password });
@@ -60,22 +62,22 @@ export default function SecuritySetup({ onDone }: Props) {
                 <ShieldCheckIcon size={26} color="#E8E8E8" />
               </div>
               <h1 style={{ fontSize: 22, fontWeight: 900, color: "#F0F1F6", letterSpacing: "-0.5px", marginBottom: 8 }}>
-                Please select how you want your data to be secured
+                {t("ui_please_select_how_you_want_your")}
               </h1>
               <p style={{ fontSize: 12, color: "var(--t3)", lineHeight: 1.6 }}>
-                This controls how your account cookies are encrypted at rest.
+                {t("ui_this_controls_how_your_account_cookies")}
               </p>
             </div>
 
             <SecurityOption
-              title="Default Encryption"
-              desc="Cookies are encrypted and tied to this device automatically. Nothing to remember."
+              title={t("ui_default_encryption")}
+              desc={t("ui_cookies_are_encrypted_and_tied_to_2")}
               onClick={finishWithDefault}
             />
             <SecurityOption
-              title="Password Locked"
-              badge="Recommended"
-              desc="Set a password. Reiya will ask for it every time the app starts. If you forget it, saved accounts can't be recovered."
+              title={t("ui_password_locked")}
+              badge={t("auto_detect_subtitle")}
+              desc={t("ui_set_a_password_reiya_will_ask")}
               onClick={() => setChoice("password")}
             />
           </>
@@ -91,10 +93,10 @@ export default function SecuritySetup({ onDone }: Props) {
                 <LockIcon size={24} color="color-mix(in srgb, var(--accent) 90%, transparent)" />
               </div>
               <h1 style={{ fontSize: 20, fontWeight: 900, color: "#F0F1F6", letterSpacing: "-0.5px", marginBottom: 8 }}>
-                Set your password
+                {t("ui_set_your_password")}
               </h1>
               <p style={{ fontSize: 11.5, color: "var(--t3)", lineHeight: 1.6 }}>
-                You'll need this every time you open Reiya. There is no way to recover it — write it down somewhere safe.
+                {t("ui_set_a_password_reiya_will_ask")}
               </p>
             </div>
 
@@ -105,7 +107,7 @@ export default function SecuritySetup({ onDone }: Props) {
               value={password}
               onChange={e => { setPassword(e.target.value); setError(""); }}
               onKeyDown={e => { if (e.key === "Enter") finishWithPassword(); }}
-              placeholder="New password"
+              placeholder={t("new_password_placeholder")}
               disabled={loading}
               style={{
                 width: "100%", height: 40, padding: "0 14px", borderRadius: 10, outline: "none",
@@ -119,7 +121,7 @@ export default function SecuritySetup({ onDone }: Props) {
               value={confirm}
               onChange={e => { setConfirm(e.target.value); setError(""); }}
               onKeyDown={e => { if (e.key === "Enter") finishWithPassword(); }}
-              placeholder="Confirm password"
+              placeholder={t("ui_confirm_password")}
               disabled={loading}
               style={{
                 width: "100%", height: 40, padding: "0 14px", borderRadius: 10, outline: "none",
@@ -143,7 +145,7 @@ export default function SecuritySetup({ onDone }: Props) {
                   background: "transparent", color: "var(--t2)", fontSize: 12.5, fontWeight: 700, cursor: "pointer",
                 }}
               >
-                Back
+                {t("back_btn")}
               </button>
               <button
                 onClick={finishWithPassword}
@@ -154,7 +156,7 @@ export default function SecuritySetup({ onDone }: Props) {
                   cursor: loading ? "default" : "pointer", opacity: loading ? 0.7 : 1,
                 }}
               >
-                {loading ? "Securing..." : "Secure My Data"}
+                {loading ? t("saving") : t("ui_secure_my_data")}
               </button>
             </div>
           </>
@@ -172,7 +174,7 @@ function SecurityOption({ title, desc, badge, onClick }: { title: string; desc: 
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={{
-        width: "100%", textAlign: "left",
+        width: "100%", textAlign: "start",
         display: "flex", alignItems: "center", gap: 14,
         padding: "16px 18px", borderRadius: 14, marginBottom: 12,
         background: hover ? "var(--g04)" : "var(--g02)",

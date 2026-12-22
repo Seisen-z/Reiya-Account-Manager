@@ -42,6 +42,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
       onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
       onClick={onSelect} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
       title={t("acc_row_hint")}
+      className="acc-row"
       style={{
         position: "relative", display: "flex", alignItems: "center", gap: 10,
         margin: "2px 14px", padding: "8px 9px", borderRadius: 10, cursor: "pointer", userSelect: "none",
@@ -67,7 +68,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
       </div>
 
       {/* Avatar with status dot */}
-      <div style={{ position: "relative", flexShrink: 0 }}>
+      <div className="acc-row-face" style={{ position: "relative", flexShrink: 0 }}>
         {account.avatar_url
           ? <img src={account.avatar_url} alt="" style={{ width: 38, height: 38, borderRadius: "50%", objectFit: "cover", border: `2px solid ${isSelected ? "var(--g20)" : "transparent"}` }} />
           : <div style={{ width: 38, height: 38, borderRadius: "50%", background: "var(--surface-3)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 800, color: "var(--t2)" }}>{account.username.slice(0, 2).toUpperCase()}</div>}
@@ -89,7 +90,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
           )}
         </div>
         {launchPhase ? (
-          <AccountLaunchStatus state={launchState} running={isActive} onRetry={onRetryLaunch} />
+          <AccountLaunchStatus account={account} state={launchState} running={isActive} onRetry={onRetryLaunch} />
         ) : (
           <div style={{ fontSize: 10.5, fontWeight: 600, color: status.color === "var(--t3)" ? "var(--t3)" : status.color, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {status.text}
@@ -249,29 +250,29 @@ export const AccountSidebar: FC<{
           <SearchIcon size={13} />
           <input value={accSearch} onChange={e => setAccSearch(e.target.value)} placeholder={t("acc_search_placeholder")} aria-label={t("acc_search_placeholder")} />
           {accSearch && (
-            <button onClick={() => setAccSearch("")} aria-label="Clear search"
+            <button onClick={() => setAccSearch("")} aria-label={t("ui_clear_search")}
               style={{ border: "none", background: "transparent", color: "var(--t3)", cursor: "pointer", display: "flex", padding: 0 }}>
               <XIcon size={11} />
             </button>
           )}
         </label>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <div className="segmented">
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+          <div className="segmented" style={{ minWidth: 0 }}>
             {(["all", "favorites", "valid"] as const).map(f => (
-              <button key={f} onClick={() => setAccFilter(f)} className={accFilter === f ? "active" : undefined}>
+              <button key={f} onClick={() => setAccFilter(f)} title={f === "all" ? t("acc_filter_all") : f === "favorites" ? t("acc_filter_pinned") : t("acc_filter_ready")} className={accFilter === f ? "active" : undefined}
+                style={{ flexShrink: f === "all" ? 0 : 1, minWidth: 0, paddingInline: 8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {f === "all" ? t("acc_filter_all") : f === "favorites" ? t("acc_filter_pinned") : t("acc_filter_ready")}
               </button>
             ))}
           </div>
-          <div style={{ flex: 1 }} />
           <Tooltip content={slots.full ? slots.reason : t("add_account")} position="bottom">
             <button
               onClick={openAddMenu}
               disabled={slots.full}
               aria-label={slots.full ? slots.reason : t("add_account")}
               className="topbar-icon"
-              style={{ cursor: slots.full ? "not-allowed" : "pointer", opacity: slots.full ? 0.45 : 1 }}
+              style={{ cursor: slots.full ? "not-allowed" : "pointer", opacity: slots.full ? 0.45 : 1, flexShrink: 0 }}
             >
               <PlusIcon size={14} />
             </button>

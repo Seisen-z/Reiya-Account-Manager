@@ -57,7 +57,10 @@ export function installSlidingHighlight() {
     requestAnimationFrame(scan);
   };
 
-  new MutationObserver(schedule).observe(document.body, {
+  const changed = new MutationObserver(schedule);
+  // The reading direction and compact mode move everything without changing any class.
+  changed.observe(document.documentElement, { attributes: true, attributeFilter: ["dir", "data-compact"] });
+  changed.observe(document.body, {
     subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class"],
   });
   window.addEventListener("resize", schedule);

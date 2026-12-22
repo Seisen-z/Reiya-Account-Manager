@@ -1,5 +1,5 @@
 import { AccountLimitLink, isFreeAccountLimit } from "../components/AccountLimitLink";
-import { forgetAccountLaunch, useAccountLauncher, useObservedLaunchSessions } from "../lib/useAccountLauncher";
+import { useAccountLauncher, useObservedLaunchSessions } from "../lib/useAccountLauncher";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -29,6 +29,12 @@ import { AccountDetailsDumpModal } from "../components/AccountDetailsDumpModal";
 import { SavePasswordPromptModal } from "../components/SavePasswordPromptModal";
 import { HomeHeaderBar } from "../components/HomeHeaderBar";
 import { LaunchBar } from "../components/LaunchBar";
+import { LaunchGroupDialog, LaunchGroups } from "../components/LaunchGroups";
+import { useLaunchGroups, type LaunchGroup } from "../lib/launchGroups";
+import { explainLaunchError, type LaunchFix } from "../lib/launchErrors";
+import { openLoginWindow } from "../lib/relogin";
+import { useRemoveAccounts } from "../lib/useRemoveAccounts";
+import { useToast } from "../components/Toast";
 import { PinnedGamesSection } from "../components/PinnedGamesSection";
 import { useSavedGames } from "../context/SavedGamesContext";
 import { RecentGamesSection } from "../components/RecentGamesSection";
@@ -60,13 +66,6 @@ export interface Account {
   launch_delay_seconds: number;
   has_password?: boolean;
   group?: string;
-}
-
-interface LoginResultPayload {
-  cookie: string | null;
-  window_label: string;
-  target_username: string | null;
-  error: string | null;
 }
 
 export interface Session {
@@ -136,11 +135,17 @@ const homeCache: HomeCache = {
   initialized: false,
 };
 
-interface Toast {
-  id: number;
-  msg: string;
-  type: "success" | "error" | "info";
+/** Where a launch goes. Without a place it opens the Roblox app. */
+interface LaunchTarget {
+  placeId: string | null;
+  jobId?: string | null;
+  accessCode?: string | null;
+  gameName: string | null;
+  appMode?: boolean;
 }
+
+/** Why a launch did not work, and the accounts it concerns. */
+export interface LaunchIssue { text: string; fix: LaunchFix | null; accounts: Account[]; retry?: () => void }
 
 export default function Home() {
   const navigate = useNavigate();
@@ -272,7 +277,9 @@ export default function Home() {
     y: number;
     account: Account;
   } | null>(null);
-  const [launchError,     setLaunchError]     = useState("");
+  const [launchIssue, setLaunchIssue] = useState<LaunchIssue | null>(null);
+  const { groups: launchGroups, save: saveGroup, remove: deleteGroup } = useLaunchGroups();
+  const [groupDialog, setGroupDialog] = useState<{ group: LaunchGroup; isNew: boolean } | null>(null);
 
   // Add account
   const [addMenu,       setAddMenu]       = useState(false);
@@ -318,13 +325,9 @@ export default function Home() {
   const [accSearch,  setAccSearch]  = useState("");
   const [accFilter,  setAccFilter]  = useState<"all" | "valid" | "favorites">("all");
   const [accGroup,   setAccGroup]   = useState<string | null>(null);
-  // Feature 1: Toast notification system
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const showToast = useCallback((msg: string, type: Toast["type"] = "info") => {
-    const id = Date.now() + Math.random();
-    setToasts(p => [...p, { id, msg, type }]);
-    setTimeout(() => setToasts(p => p.filter(t => t.id !== id)), 3200);
-  }, []);
+  const toast = useToast();
+  const showToast = useCallback((msg: string, type: "success" | "error" | "info" = "info") => toast[type](msg), [toast]);
+  const removeAccounts = useRemoveAccounts();
 
   const [launchHistory, pushLaunch] = useLaunchHistory();
 
@@ -436,7 +439,8 @@ export default function Home() {
     const handleKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (e.key === "Enter") {
+      // Enter on a focused button presses that button instead.
+      if (e.key === "Enter" && tag !== "BUTTON" && tag !== "A") {
         e.preventDefault();
         // Trigger launch via a custom event the launch button can listen to
         document.dispatchEvent(new CustomEvent("reiya-launch-shortcut"));
@@ -517,7 +521,7 @@ export default function Home() {
 
   useEffect(() => {
     if (location.state && typeof location.state === "object") {
-      const state = location.state as { placeId?: string; jobId?: string };
+      const state = location.state as { placeId?: string; jobId?: string; userId?: number; launchGroup?: string };
       if (state.placeId) {
         setLaunchPlaceId(state.placeId);
         localStorage.setItem("reiya_last_place_id", state.placeId);
@@ -525,10 +529,15 @@ export default function Home() {
       if (state.jobId !== undefined) {
         setJobId(state.jobId || "");
       }
+      if (state.userId) {
+        setSelAccount(state.userId);
+        localStorage.setItem("reiya_last_account", String(state.userId));
+      }
+      if (state.launchGroup) setPendingGroup(state.launchGroup);
       invoke<RecentGame[]>("get_recent_games")
         .then(setRecentGames)
         .catch(() => {});
-      navigate(".", { replace: true, state: {} });
+      navigate(".", { replace: true, state: null });
     }
   }, [location.state]);
 
@@ -549,7 +558,7 @@ export default function Home() {
     listen<number>("tray-account-selected", (event) => {
       setSelAccount(event.payload);
       localStorage.setItem("reiya_last_account", String(event.payload));
-      setLaunchError("");
+      setLaunchIssue(null);
     }).then(fn => { unlisten = fn; });
     return () => { if (unlisten) unlisten(); };
   }, []);
@@ -749,7 +758,7 @@ export default function Home() {
       }
       setPrivateServerModal(null);
     } catch (err) {
-      showToast("Failed to save private server: " + err, "error");
+      showToast(t("ui_failed_to_save_private_server").replace("{1}", String(err)), "error");
     }
   };
 
@@ -766,7 +775,7 @@ export default function Home() {
       }
       setDeleteConfirmModal(null);
     } catch (err) {
-      showToast("Failed to remove game: " + err, "error");
+      showToast(t("ui_failed_to_remove_game").replace("{1}", String(err)), "error");
     }
   };
 
@@ -783,7 +792,7 @@ export default function Home() {
       await navigator.clipboard.writeText(JSON.stringify(dumpAccount, null, 2));
       showToast(t("copied"), "success");
     } catch (err) {
-      showToast("Failed to copy details: " + err, "error");
+      showToast(t("ui_failed_to_copy_details").replace("{1}", String(err)), "error");
     }
   };
 
@@ -793,9 +802,9 @@ export default function Home() {
       try {
         await invoke("save_account_password", { userId: savePasswordPrompt.userId, password: savePasswordInput.trim() });
         setAccounts(prev => prev.map(a => a.user_id === savePasswordPrompt.userId ? { ...a, has_password: true } : a));
-        showToast("Password saved.", "success");
+        showToast(t("ui_password_saved"), "success");
       } catch (err) {
-        showToast("Failed to save password: " + err, "error");
+        showToast(t("ui_failed_to_save_password").replace("{1}", String(err)), "error");
         return; // keep the prompt open so the user can retry
       }
     }
@@ -820,7 +829,7 @@ export default function Home() {
         const id = match ? match[0] : clip.trim();
         setLaunchPlaceId(id);
         localStorage.setItem("reiya_last_place_id", id);
-        setLaunchError("");
+        setLaunchIssue(null);
       }
     } catch { }
   };
@@ -841,9 +850,9 @@ export default function Home() {
       const clip = await readText();
       if (clip && clip.includes(".ROBLOSECURITY")) {
         if (await confirmDialog({
-          title: "Import the cookie from your clipboard?",
-          message: "A Roblox login cookie was found on your clipboard. Import it as a new account?",
-          confirmLabel: "Import",
+          title: t("ui_import_the_cookie_from_your_clipboard"),
+          message: t("ui_a_roblox_login_cookie_was_found"),
+          confirmLabel: t("import"),
         })) {
           setAdding(true);
           setAddError("");
@@ -907,41 +916,11 @@ export default function Home() {
     }
   };
 
-  const loginOneAccount = (username?: string, password?: string): Promise<LoginResultPayload | null> => {
-    return new Promise((resolve) => {
-      let unlisten: (() => void) | null = null;
-      const windowLabel = `login-${Math.floor(Math.random() * 1000000000)}`;
-
-      const setupListener = async () => {
-        unlisten = await listen<LoginResultPayload>("login-cookie-result", (event) => {
-          if (event.payload.window_label === windowLabel) {
-            if (unlisten) unlisten();
-            resolve(event.payload);
-          }
-        });
-      };
-
-      setupListener().then(async () => {
-        try {
-          await invoke("open_login_window", { 
-            windowLabel,
-            username: username || null, 
-            password: password || null 
-          });
-        } catch (e) {
-          if (unlisten) unlisten();
-          showToast(`Failed to open login window: ${String(e)}`, "error");
-          resolve(null);
-        }
-      });
-    });
-  };
-
   const handleManualLogin = async () => {
     setAddMenu(false);
     setLoginLoading(true);
     try {
-      const res = await loginOneAccount();
+      const res = await openLoginWindow();
       if (res && res.cookie) {
         const acc = await invoke<Account>("add_account", { cookie: res.cookie });
         setAccounts(prev => {
@@ -950,13 +929,14 @@ export default function Home() {
         });
         await refreshAccounts();
         setSavePasswordInput("");
-        setSavePasswordPrompt({ userId: acc.user_id, username: acc.username });
+        const saved = await invoke<any>("get_settings").catch(() => null);
+        if (saved?.SavePasswords !== false) setSavePasswordPrompt({ userId: acc.user_id, username: acc.username });
       } else {
-        const reason = res?.error || "Login window was closed or cookie extraction failed.";
-        showToast("Manual login not saved: " + reason, "error");
+        const reason = res?.error || t("ui_login_window_was_closed_or_cookie");
+        showToast(t("ui_login_not_saved").replace("{1}", String(reason)), "error");
       }
     } catch (e) {
-      showToast(`Manual login failed: ${String(e)}`, "error");
+      showToast(t("ui_manual_login_failed").replace("{1}", String(String(e))), "error");
     } finally {
       setLoginLoading(false);
     }
@@ -993,7 +973,7 @@ export default function Home() {
       await new Promise(r => setTimeout(r, index * 800));
       
       setLoginError(`Opening window ${index + 1}/${total}: ${username}...`);
-      const res = await loginOneAccount(username, password);
+      const res = await openLoginWindow(username, password);
       doneCount++;
       setLoginError(`${doneCount}/${total} windows completed...`);
 
@@ -1065,14 +1045,14 @@ export default function Home() {
     setLaunchPlaceId(placeId);
     localStorage.setItem("reiya_last_place_id", placeId);
     setGameSearch("");
-    setLaunchError("");
+    setLaunchIssue(null);
     setAccessCode("");
     if (g.icon_url) setThumbs(prev => ({ ...prev, [placeId]: g.icon_url }));
     // Show the name immediately, before the backend has saved it
     setRecentGames(prev => prev.some(r => r.placeId === placeId)
       ? prev
       : [{ placeId, name: g.name, creator: g.creator_name, iconUrl: g.icon_url }, ...prev]);
-    showToast(`Selected ${g.name}`, "success");
+    showToast(t("ui_selected").replace("{1}", String(g.name)), "success");
     try {
       await invoke("add_recent_game", { placeId });
       const recents = await invoke<RecentGame[]>("get_recent_games");
@@ -1096,140 +1076,168 @@ export default function Home() {
     }, 3000);
   };
 
-  const handleLaunch = async () => {
-    if (selAccount === null || launchingAccounts.has(selAccount)) return;
-    const account = accounts.find(a => a.user_id === selAccount);
-    if (!account) return;
-
-    if (account.cookie_status !== "Valid") {
-      setLaunchError("Cookie is not valid. Check the cookie first.");
-      return;
+  /** Why the saved login can't be used, or null. Asks Roblox when it was never checked. */
+  const loginProblem = async (account: Account): Promise<string | null> => {
+    let status = account.cookie_status;
+    if (status !== "Valid" && status !== "Expired") {
+      const checked = await handleCheckCookie(account.user_id);
+      if (!checked) return "Couldn't reach Roblox.";
+      status = checked.cookie_status;
     }
+    return status === "Valid" ? null : "Login expired.";
+  };
 
-    setLaunchError("");
+  /** Launches one account. Resolves to the error, or null when Roblox is starting. */
+  const launchInto = async (account: Account, target: LaunchTarget): Promise<string | null> => {
+    const problem = await loginProblem(account);
+    if (problem) return problem;
     try {
       await launchAccount({
-        userId:         selAccount,
-        placeId:        effectivePlaceId,
-        jobId:          jobId    || null,
-        accessCode:     accessCode || null,
-        gameName:       effectiveGameName,
+        userId: account.user_id,
+        placeId: target.placeId,
+        jobId: target.jobId || null,
+        accessCode: target.accessCode || null,
+        gameName: target.gameName,
         useBootstrapper,
+        appMode: target.appMode,
       });
-      // Save to per-account game history
-      if (effectivePlaceId && launchGame) {
-        pushAccGameHistory(selAccount, launchGame);
-      }
-      pushLaunch({ userId: selAccount, username: account.username, placeId: effectivePlaceId || "", gameName: effectiveGameName || "" });
-      refreshActivitySoon();
     } catch (e) {
-      setLaunchError(String(e));
+      return e instanceof Error ? e.message : String(e);
     }
+    const game = recentGames.find(g => g.placeId === target.placeId);
+    if (game) pushAccGameHistory(account.user_id, game);
+    pushLaunch({ userId: account.user_id, username: account.username, placeId: target.placeId || "", gameName: target.placeId ? target.gameName || "" : "" });
+    return null;
+  };
+
+  /** Launches accounts into the same place and says what went wrong, with a way to fix it. */
+  const launchAll = async (targets: Account[], target: LaunchTarget) => {
+    const ready = targets.filter(a => !launchingAccounts.has(a.user_id));
+    if (ready.length === 0) return;
+    setLaunchIssue(null);
+    const results = await Promise.all(ready.map(async account => ({ account, error: await launchInto(account, target) })));
+    const failed = results.flatMap(({ account, error }) => error ? [{ account, ...explainLaunchError(error, t) }] : []);
+    if (failed.length > 0) {
+      // One button can only fix one kind of problem: expired logins first, they need the user.
+      const fix = failed.find(f => f.fix === "login")?.fix ?? failed[0].fix;
+      const concerned = failed.filter(f => f.fix === fix).map(f => f.account);
+      setLaunchIssue({
+        text: ready.length === 1 ? failed[0].text : failed.map(f => `@${f.account.username}: ${f.text}`).join(" · "),
+        fix, accounts: concerned, retry: () => void launchAll(concerned, target),
+      });
+    }
+    if (failed.length < ready.length) refreshActivitySoon();
+  };
+
+  const barTarget: LaunchTarget = { placeId: effectivePlaceId, jobId, accessCode, gameName: effectiveGameName };
+
+  const handleLaunch = async () => {
+    const account = accounts.find(a => a.user_id === selAccount);
+    if (account) await launchAll([account], barTarget);
   };
 
   const handleLaunchMultiple = async () => {
-    const targets = accounts.filter(account => multiSelected.has(account.user_id) && !launchingAccounts.has(account.user_id));
+    const targets = accounts.filter(account => multiSelected.has(account.user_id));
     if (bulkLaunching || targets.length === 0) return;
     setBulkLaunching(true);
-
-    setLaunchError("");
-
-    const failed = (await Promise.all(targets.map(async account => {
-      const userId = account.user_id;
-      if (account.cookie_status !== "Valid") return account.username;
-      try {
-        await launchAccount({
-          userId,
-          placeId:        effectivePlaceId,
-          jobId:          jobId || null,
-          accessCode:     accessCode || null,
-          gameName:       effectiveGameName,
-          useBootstrapper,
-        });
-        if (effectivePlaceId && launchGame) pushAccGameHistory(userId, launchGame);
-        pushLaunch({ userId, username: account.username, placeId: effectivePlaceId || "", gameName: effectiveGameName || "" });
-        return null;
-      } catch {
-        return account.username;
-      }
-    }))).filter(Boolean);
-
-    if (failed.length > 0) setLaunchError(`Failed to launch: ${failed.join(", ")}`);
+    await launchAll(targets, barTarget);
     setMultiSelected(current => {
       const next = new Set(current);
       for (const account of targets) next.delete(account.user_id);
       return next;
     });
-    refreshActivitySoon();
     setBulkLaunching(false);
   };
 
   const handleLaunchApp = async () => {
-    if (selAccount === null || launchingAccounts.has(selAccount)) return;
     const account = accounts.find(a => a.user_id === selAccount);
-    if (!account) return;
+    if (account) await launchAll([account], { placeId: null, gameName: "Roblox App", appMode: true });
+  };
 
-    if (account.cookie_status !== "Valid") {
-      setLaunchError("Cookie is not valid. Check the cookie first.");
-      return;
-    }
-
-    setLaunchError("");
-    try {
-      await launchAccount({
-        userId:         selAccount,
-        placeId:        null,
-        jobId:          null,
-        accessCode:     null,
-        gameName:       "Roblox App",
-        useBootstrapper,
-        appMode:        true,
-      });
-      pushLaunch({ userId: selAccount, username: account.username, placeId: "", gameName: "" });
-      refreshActivitySoon();
-    } catch (e) {
-      setLaunchError(String(e));
-    }
+  /** Shows a game in the launch bar, so it follows what was just started. */
+  const showInBar = (placeId: string, privateServer: string) => {
+    setLaunchPlaceId(placeId);
+    localStorage.setItem("reiya_last_place_id", placeId);
+    prevLaunchPlaceIdRef.current = placeId; // keep this private server, not the one saved for the game
+    setAccessCode(privateServer);
   };
 
   // One click on a "Launch again" chip: same account, same game. The launch bar follows along.
   const handleLaunchAgain = async (record: LaunchRecord) => {
     const account = accounts.find(a => a.user_id === record.userId);
-    if (!account || launchingAccounts.has(record.userId)) return;
-    if (account.cookie_status !== "Valid") {
-      showToast("Cookie is not valid. Validate the cookie first.", "error");
-      return;
-    }
+    if (!account) return;
     const privateServer = recentGames.find(g => g.placeId === record.placeId)?.privateServer || account.default_private_server || "";
     setSelAccount(record.userId);
     localStorage.setItem("reiya_last_account", String(record.userId));
-    if (record.placeId) {
-      setLaunchPlaceId(record.placeId);
-      localStorage.setItem("reiya_last_place_id", record.placeId);
-      setAccessCode(privateServer);
+    if (record.placeId) showInBar(record.placeId, privateServer);
+    await launchAll([account], record.placeId
+      ? { placeId: record.placeId, accessCode: privateServer, gameName: record.gameName }
+      : { placeId: null, gameName: "Roblox App", appMode: true });
+  };
+
+  // Launch groups: accounts that are already playing are left alone.
+  const handleLaunchGroup = async (group: LaunchGroup) => {
+    if (bulkLaunching) return;
+    const members = accounts.filter(a => group.userIds.includes(a.user_id));
+    const targets = members.filter(a => !activeUserIds.has(a.user_id));
+    if (targets.length === 0) {
+      toast.info(t(members.length ? "groups_all_running" : "groups_empty").replace("{name}", group.name));
+      return;
     }
-    setLaunchError("");
-    try {
-      await launchAccount({
-        userId:     record.userId,
-        placeId:    record.placeId || null,
-        jobId:      null,
-        accessCode: record.placeId ? privateServer || null : null,
-        gameName:   record.placeId ? record.gameName : "Roblox App",
-        useBootstrapper,
-        appMode:    !record.placeId,
-      });
-      pushLaunch(record);
-      refreshActivitySoon();
-    } catch (e) {
-      setLaunchError(String(e));
+    setBulkLaunching(true);
+    if (group.placeId) showInBar(group.placeId, group.accessCode);
+    await launchAll(targets, group.placeId
+      ? { placeId: group.placeId, accessCode: group.accessCode, gameName: group.gameName }
+      : { placeId: null, gameName: "Roblox App", appMode: true });
+    setBulkLaunching(false);
+  };
+
+  // Picked in the quick search, maybe before the accounts were loaded.
+  const [pendingGroup, setPendingGroup] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pendingGroup || initialLoading) return;
+    setPendingGroup(null);
+    const group = launchGroups.find(g => g.id === pendingGroup);
+    if (group) void handleLaunchGroup(group);
+  }, [pendingGroup, initialLoading]);
+
+  const handleNewGroup = () => {
+    const members = multiSelected.size > 0 ? [...multiSelected] : selAccount !== null ? [selAccount] : [];
+    setGroupDialog({
+      isNew: true,
+      group: {
+        id: crypto.randomUUID(), name: effectiveGameName ?? "", userIds: members,
+        placeId: effectivePlaceId ?? "", gameName: effectiveGameName ?? "", accessCode: effectivePlaceId ? accessCode : "",
+      },
+    });
+  };
+
+  const handleDeleteGroup = (group: LaunchGroup) => {
+    deleteGroup(group.id);
+    setGroupDialog(null);
+    toast.info(t("groups_deleted").replace("{name}", group.name), { label: t("undo"), onClick: () => saveGroup(group) });
+  };
+
+  const handleRemoveAccount = async (userId: number, username: string) => {
+    if (!(await confirmDialog({
+      title: `${t("remove_account_confirm")}${username}?`,
+      message: t("remove_account_body"),
+      confirmLabel: t("remove_account_menu"),
+      danger: true,
+    }))) return;
+    if ((await removeAccounts([{ user_id: userId, username }])).length === 0) return;
+    setAccounts(prev => prev.filter(a => a.user_id !== userId));
+    setConfigSidebarAccount(null);
+    if (selAccount === userId) {
+      setSelAccount(null);
+      localStorage.removeItem("reiya_last_account");
     }
   };
 
   const handleSelectRecentGame = (placeId: string) => {
     setLaunchPlaceId(placeId);
     localStorage.setItem("reiya_last_place_id", placeId);
-    setLaunchError("");
+    setLaunchIssue(null);
     const game = recentGames.find(g => g.placeId === placeId);
     setAccessCode(game?.privateServer || "");
   };
@@ -1308,12 +1316,12 @@ export default function Home() {
         onSelectAccount={userId => {
           setSelAccount(userId);
           localStorage.setItem("reiya_last_account", String(userId));
-          setLaunchError("");
+          setLaunchIssue(null);
         }}
         onQuickLaunchAccount={userId => {
           setSelAccount(userId);
           localStorage.setItem("reiya_last_account", String(userId));
-          setLaunchError("");
+          setLaunchIssue(null);
           setTimeout(() => document.dispatchEvent(new CustomEvent("reiya-launch-shortcut")), 50);
         }}
         onAccountContextMenu={handleAccountContextMenu}
@@ -1322,7 +1330,7 @@ export default function Home() {
             const updated = await invoke<Account>("toggle_favorite", { userId });
             setAccounts(prev => prev.map(acc => acc.user_id === userId ? updated : acc));
           } catch (err) {
-            showToast("Failed to toggle favorite: " + err, "error");
+            showToast(t("ui_failed_to_toggle_favorite").replace("{1}", String(err)), "error");
           }
         }}
         setAddMenu={setAddMenu}
@@ -1343,11 +1351,11 @@ export default function Home() {
                 setLaunchPlaceId(id);
                 localStorage.setItem("reiya_last_place_id", id);
                 setGameSearch("");
-                setLaunchError("");
-                showToast(`Game set to Place ID: ${id}`, "success");
+                setLaunchIssue(null);
+                showToast(t("ui_game_set_to_place_id").replace("{1}", String(id)), "success");
               }}
               onPickGame={handlePickSearchedGame}
-              onInvalid={() => showToast("Type at least 2 letters to search, or paste a Place ID / game link", "info")}
+              onInvalid={() => showToast(t("ui_type_at_least_2_letters_to"), "info")}
             />
         }
         accounts={accounts}
@@ -1378,6 +1386,15 @@ export default function Home() {
         launchingAccounts={launchingAccounts}
         thumbs={thumbs}
         onLaunch={handleLaunchAgain}
+      />
+
+      <LaunchGroups
+        groups={launchGroups}
+        accounts={accounts}
+        thumbs={thumbs}
+        busy={bulkLaunching}
+        onLaunch={group => void handleLaunchGroup(group)}
+        onEdit={group => setGroupDialog({ group, isNew: false })}
       />
 
       {/* Welcome card for brand-new users */}
@@ -1432,7 +1449,7 @@ export default function Home() {
               setLaunchPlaceId(id);
               localStorage.setItem("reiya_last_place_id", id);
               setGameSearch("");
-              showToast(`Game set to Place ID: ${id}`, "success");
+              showToast(t("ui_game_set_to_place_id").replace("{1}", String(id)), "success");
             }}
             hideSearch
           />
@@ -1462,7 +1479,6 @@ export default function Home() {
         recentGames={recentGames}
         accessCode={accessCode}
         setAccessCode={setAccessCode}
-        setLaunchError={setLaunchError}
         onPastePlaceId={handlePastePlaceId}
         jobId={jobId}
         setJobId={setJobId}
@@ -1471,7 +1487,9 @@ export default function Home() {
         selectedAccountIsActive={selectedAccountIsActive}
         reValidating={reValidating}
         onReValidate={(userId) => { setReValidating(true); handleCheckCookie(userId).finally(() => setReValidating(false)); }}
-        launchError={launchError}
+        launchIssue={launchIssue}
+        onClearIssue={() => setLaunchIssue(null)}
+        onSaveGroup={handleNewGroup}
         multiSelected={multiSelected}
         onLaunchMultiple={handleLaunchMultiple}
         launching={selAccount !== null && launchingAccounts.has(selAccount)}
@@ -1546,28 +1564,10 @@ export default function Home() {
             icon={<IconSvg><polygon points="5 3 19 12 5 21 5 3" /></IconSvg>}
             label={t("launch_game_menu")}
             sub={launchPlaceId ? `${t("join_place_menu")} ${launchPlaceId}` : t("start_game_menu")}
-            onClick={async () => {
+            onClick={() => {
               const acc = accountMenu.account;
               setAccountMenu(null);
-              if (acc.cookie_status !== "Valid") {
-                showToast("Cookie is not valid. Validate the cookie first.", "error");
-                return;
-              }
-              if (launchingAccounts.has(acc.user_id)) return;
-              setLaunchError("");
-              try {
-                await launchAccount({
-                  userId: acc.user_id,
-                  placeId: effectivePlaceId,
-                  jobId: jobId || null,
-                  accessCode: accessCode || null,
-                  gameName: effectiveGameName,
-                  useBootstrapper,
-                });
-                pushLaunch({ userId: acc.user_id, username: acc.username, placeId: effectivePlaceId || "", gameName: effectiveGameName || "" });
-              } catch (err) {
-                setLaunchError(String(err));
-              }
+              void launchAll([acc], barTarget);
             }}
           />
           <DropdownItem
@@ -1576,8 +1576,8 @@ export default function Home() {
                 <path d="M4.5 16.5c-1.5 1.25-2.5 3.5-2.5 3.5s2.25-1 3.5-2.5L13 10 6 3 4.5 16.5zM12 9l3 3M19 2s.75 3-2.5 6.25L13 12l-1-1 3.75-3.5C19 4 19 2 19 2z" />
               </IconSvg>
             }
-            label="Account Settings & Utilities"
-            sub="Configure profile, games, notes & security"
+            label={t("ui_account_settings_utilities")}
+            sub={t("ui_games_launch")}
             onClick={() => {
               const acc = accountMenu.account;
               setConfigSidebarAccount(acc);
@@ -1595,7 +1595,7 @@ export default function Home() {
                 const updated = await invoke<Account>("toggle_favorite", { userId: acc.user_id });
                 setAccounts(prev => prev.map(a => a.user_id === acc.user_id ? updated : a));
               } catch (err) {
-                showToast("Failed to toggle favorite: " + err, "error");
+                showToast(t("ui_failed_to_toggle_favorite").replace("{1}", String(err)), "error");
               }
             }}
           />
@@ -1630,9 +1630,9 @@ export default function Home() {
                 setAccountMenu(null);
                 try {
                   await invoke("copy_account_password", { userId: acc.user_id });
-                  showToast("Password copied. The clipboard clears in 30 seconds.", "success");
+                  showToast(t("ui_password_copied_the_clipboard_clears_in"), "success");
                 } catch (err) {
-                  showToast("Failed to copy password: " + err, "error");
+                  showToast(t("ui_failed_to_copy_password").replace("{1}", String(err)), "error");
                 }
               }}
             />
@@ -1652,27 +1652,10 @@ export default function Home() {
             icon={<IconSvg><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><line x1="10" y1="11" x2="10" y2="17" /><line x1="14" y1="11" x2="14" y2="17" /></IconSvg>}
             label={t("remove_account_menu")}
             sub={t("remove_account_sub")}
-            onClick={async () => {
+            onClick={() => {
               const acc = accountMenu.account;
               setAccountMenu(null);
-              if (await confirmDialog({
-                title: `${t("remove_account_confirm")}${acc.username}?`,
-                message: "The account's saved login and settings will be deleted from this app. Your Roblox account itself isn't affected.",
-                confirmLabel: t("remove_account_menu"),
-                danger: true,
-              })) {
-                try {
-                  await invoke("remove_account", { userId: acc.user_id });
-                  forgetAccountLaunch(acc.user_id);
-                  setAccounts(prev => prev.filter(a => a.user_id !== acc.user_id));
-                  if (selAccount === acc.user_id) {
-                    setSelAccount(null);
-                    localStorage.removeItem("reiya_last_account");
-                  }
-                } catch (err) {
-                  showToast("Failed to remove account: " + err, "error");
-                }
-              }
+              void handleRemoveAccount(acc.user_id, acc.username);
             }}
           />
         </div>
@@ -1683,26 +1666,7 @@ export default function Home() {
         account={configSidebarAccount}
         onClose={() => setConfigSidebarAccount(null)}
         onRefresh={refreshAccounts}
-        onRemoveAccount={async (userId, username) => {
-          if (await confirmDialog({
-            title: `${t("remove_account_confirm")}${username}?`,
-            message: "The account's saved login and settings will be deleted from this app. Your Roblox account itself isn't affected.",
-            confirmLabel: t("remove_account_menu"),
-            danger: true,
-          })) {
-            try {
-              await invoke("remove_account", { userId });
-              forgetAccountLaunch(userId);
-              setAccounts(prev => prev.filter(a => a.user_id !== userId));
-              if (selAccount === userId) {
-                setSelAccount(null);
-                localStorage.removeItem("reiya_last_account");
-              }
-            } catch (err) {
-              showToast("Failed to remove account: " + err, "error");
-            }
-          }
-        }}
+        onRemoveAccount={(userId, username) => void handleRemoveAccount(userId, username)}
       />
 
 
@@ -1721,8 +1685,16 @@ export default function Home() {
         onSubmitEnter={handleSavePasswordEnter}
       />
 
-      {/* Feature 1: Toast Container */}
-      <ToastContainer toasts={toasts} />
+      {groupDialog && (
+        <LaunchGroupDialog
+          group={groupDialog.group}
+          isNew={groupDialog.isNew}
+          accounts={accounts}
+          onSave={group => { saveGroup(group); setGroupDialog(null); if (groupDialog.isNew) setMultiSelected(new Set()); }}
+          onDelete={() => handleDeleteGroup(groupDialog.group)}
+          onClose={() => setGroupDialog(null)}
+        />
+      )}
     </div>
   );
 }
@@ -1736,6 +1708,7 @@ export function GameCard({ g, isSelected, hasPrivateServer, thumb, onSelect, onC
   onDelete: () => void; onQuickLaunch: () => void;
   isPinned?: boolean; onTogglePin?: () => void;
 }) {
+  const { t } = useLanguage();
   const [hov, setHov] = useState(false);
   const badge: React.CSSProperties = {
     position: "absolute", width: 22, height: 22, borderRadius: "50%",
@@ -1749,7 +1722,7 @@ export function GameCard({ g, isSelected, hasPrivateServer, thumb, onSelect, onC
       onMouseEnter={() => setHov(true)}
       onMouseLeave={() => setHov(false)}
       onDoubleClick={onQuickLaunch}
-      title={`${g.name}\nClick to choose · Double-click to launch · Right-click for private server`}
+      title={`${g.name}\n${t("ui_click_to_choose_double_click_to")}`}
       style={{ cursor: "pointer", minWidth: 0, userSelect: "none" }}
     >
       <div
@@ -1768,13 +1741,13 @@ export function GameCard({ g, isSelected, hasPrivateServer, thumb, onSelect, onC
         {/* Selected marker */}
         {isSelected && (
           <div style={{ position: "absolute", left: 8, bottom: 8, zIndex: 4, padding: "2px 8px", borderRadius: 99, background: "#FFFFFF", color: "#000000", fontSize: 9.5, fontWeight: 900 }}>
-            ✓ Selected
+            {t("accp_selected")}
           </div>
         )}
 
         {/* Remove from history — only on hover to keep cards clean */}
         {hov && (
-          <Tooltip content="Remove from history" position="top" style={{ position: "absolute", top: 6, left: 6, zIndex: 10 }}>
+          <Tooltip content={t("ui_remove_from_history")} position="top" style={{ position: "absolute", top: 6, left: 6, zIndex: 10 }}>
             <div onClick={e => { e.stopPropagation(); onDelete(); }}
               style={{ ...badge, position: "static", background: "rgba(0,0,0,0.7)", border: "1px solid var(--g10)" }}>
               <XIcon size={10} color="var(--red)" />
@@ -1784,7 +1757,7 @@ export function GameCard({ g, isSelected, hasPrivateServer, thumb, onSelect, onC
 
         {/* Private server marker */}
         {hasPrivateServer && (
-          <Tooltip content="Private server set (right-click to change)" position="top" style={{ position: "absolute", top: 6, right: 6, zIndex: 10 }}>
+          <Tooltip content={t("ui_private_server_url_code")} position="top" style={{ position: "absolute", top: 6, right: 6, zIndex: 10 }}>
             <div style={{ ...badge, position: "static", background: "rgba(0,0,0,0.8)", border: "1px solid var(--g12)" }}>
               <LockIcon size={10} color="#FFFFFF" />
             </div>
@@ -1793,7 +1766,7 @@ export function GameCard({ g, isSelected, hasPrivateServer, thumb, onSelect, onC
 
         {/* Pin toggle */}
         {onTogglePin && (hov || isPinned) && (
-          <Tooltip content={isPinned ? "Unpin game" : "Pin game"} position="top" style={{ position: "absolute", top: hasPrivateServer ? 32 : 6, right: 6, zIndex: 10 }}>
+          <Tooltip content={isPinned ? t("ui_unpin_game") : t("ui_pin_game")} position="top" style={{ position: "absolute", top: hasPrivateServer ? 32 : 6, right: 6, zIndex: 10 }}>
             <div onClick={e => { e.stopPropagation(); onTogglePin(); }}
               style={{ ...badge, position: "static", background: isPinned ? "rgba(251,191,36,0.95)" : "rgba(0,0,0,0.6)", border: `1px solid ${isPinned ? "rgba(251,191,36,0.6)" : "var(--g12)"}` }}>
               <PinIcon size={10} color={isPinned ? "#000" : "#fff"} />
@@ -1804,7 +1777,7 @@ export function GameCard({ g, isSelected, hasPrivateServer, thumb, onSelect, onC
         {/* Quick-launch button on hover */}
         {hov && (
           <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 3 }}>
-            <Tooltip content="Launch now" position="top">
+            <Tooltip content={t("launch")} position="top">
               <div
                 onClick={e => { e.stopPropagation(); onQuickLaunch(); }}
                 style={{ width: 40, height: 40, borderRadius: "50%", background: "rgba(255,255,255,0.95)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", transition: "transform .12s ease", boxShadow: "0 4px 12px rgba(0,0,0,0.5)" }}
@@ -1890,7 +1863,7 @@ function DropdownItem({ icon, label, sub, onClick }: { icon: React.ReactNode; la
       <span style={{ display: "flex", alignItems: "center", justifyContent: "center", color: hov ? "#FFFFFF" : "var(--t2)", flexShrink: 0, width: 13, height: 13 }}>
         {icon}
       </span>
-      <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
+      <div style={{ flex: 1, minWidth: 0, textAlign: "start" }}>
         <div style={{ fontSize: 11, fontWeight: 800, color: "var(--t1)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</div>
         {sub && <div style={{ fontSize: 9, color: "var(--t3)", marginTop: 0.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sub}</div>}
       </div>
@@ -1999,31 +1972,6 @@ export function ErrorMsg({ msg }: { msg: string }) {
     }}>
       {msg}
       {isFreeAccountLimit(msg) && <AccountLimitLink />}
-    </div>
-  );
-}
-
-/* ── Feature 1: Toast notification container ── */
-function ToastContainer({ toasts }: { toasts: Toast[] }) {
-  return (
-    <div style={{ position: "fixed", bottom: 24, right: 24, zIndex: 99999, display: "flex", flexDirection: "column", gap: 8, pointerEvents: "none" }}>
-      {toasts.map(t => (
-        <div key={t.id} style={{
-          padding: "9px 16px",
-          borderRadius: 10,
-          fontSize: 11.5,
-          fontWeight: 700,
-          color: t.type === "success" ? "#065f46" : t.type === "error" ? "#7f1d1d" : "var(--t1)",
-          background: t.type === "success" ? "rgba(52,211,153,0.92)" : t.type === "error" ? "rgba(248,113,113,0.92)" : "rgba(255,255,255,0.92)",
-          border: `1px solid ${t.type === "success" ? "rgba(52,211,153,0.4)" : t.type === "error" ? "rgba(248,113,113,0.4)" : "rgba(0,0,0,0.12)"}`,
-          boxShadow: "0 4px 18px rgba(0,0,0,0.3)",
-          backdropFilter: "blur(8px)",
-          maxWidth: 320,
-          animation: "fadeInSlideUp 0.2s ease",
-        }}>
-          {t.msg}
-        </div>
-      ))}
     </div>
   );
 }

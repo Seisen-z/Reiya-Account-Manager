@@ -41,16 +41,45 @@ struct LaunchProgressError {
 static SETTINGS_IO: Mutex<()> = Mutex::new(());
 static BOOTSTRAPPER_INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+mod alerts;
 mod backup;
+mod daily_backup;
 mod performance;
-mod browser_extractor;
 mod premium;
 mod telemetry;
+mod sessions;
+mod settings_store;
 mod storage_paths;
+#[cfg(test)]
+mod test_support;
 mod updater;
 mod vault;
 
+use settings_store::*;
 use vault::*;
+
+/// Runs slow work (disk, process list, key derivation) off the main thread, so windows keep moving.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|_| "Something went wrong. Try again.".into())
+}
+
+/// Shared web client: connections are reused, and no request can hang forever.
+fn http() -> reqwest::Client {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .user_agent("Mozilla/5.0")
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .expect("web client")
+    });
+    CLIENT.clone()
+}
+
+/// True for roblox.com and its subdomains, not for look-alikes such as evilroblox.com.
+fn is_roblox_host(host: &str) -> bool {
+    host == "roblox.com" || host.ends_with(".roblox.com")
+}
 
 // ── State ─────────────────────────────────────────────────────────────────────
 #[derive(Clone, Serialize, Deserialize)]
@@ -343,17 +372,21 @@ fn accounts_path() -> PathBuf {
 /// atomically renames it over the target — the target is only ever replaced
 /// by a complete write.
 fn atomic_write<C: AsRef<[u8]>>(path: &Path, contents: C) -> std::io::Result<()> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let file_name = path.file_name().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")
     })?;
-    let tmp_path = path.with_file_name(format!("{}.tmp", file_name.to_string_lossy()));
-    {
+    // A name of its own per write, so two writers can never mix their contents.
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp_path = path.with_file_name(format!("{}.{}-{}.tmp", file_name.to_string_lossy(), std::process::id(), n));
+    let write = || {
         let mut f = fs::File::create(&tmp_path)?;
         f.write_all(contents.as_ref())?;
         f.sync_all()?;
-    }
-    fs::rename(&tmp_path, path)?;
-    Ok(())
+        drop(f);
+        fs::rename(&tmp_path, path)
+    };
+    write().inspect_err(|_| { let _ = fs::remove_file(&tmp_path); })
 }
 
 fn session_tracker_path() -> PathBuf {
@@ -488,7 +521,7 @@ pub struct SessionDto {
 #[derive(Serialize, Deserialize, Clone)]
 pub struct EventEntry {
     pub timestamp: String,
-    pub kind: String,  // "launched" | "added" | "removed" | "cookie_valid" | "cookie_expired" | "killed" | "sync_failed"
+    pub kind: String,  // "launched" | "added" | "removed" | "cookie_valid" | "cookie_expired" | "killed" | "rejoin" | "sync_failed"
     pub user_id: Option<i64>,
     pub username: Option<String>,
     pub avatar_url: Option<String>,
@@ -519,7 +552,8 @@ pub struct SessionRecord {
 // ── Storage helpers ───────────────────────────────────────────────────────────
 static ACCOUNTS_IO: Mutex<()> = Mutex::new(());
 
-// Account limits per plan. Existing accounts are never removed; limits only stop adding more.
+// Account limits per plan. Limits only stop adding more; saved accounts over the limit are
+// removed only after a refund (see premium::remove_accounts_over_free_limit).
 const FREE_ACCOUNT_LIMIT: usize = 20;
 const PRO_ACCOUNT_LIMIT: usize = 50;
 /// Business has no account limit.
@@ -697,6 +731,25 @@ fn exceeds_account_limit(existing: impl Iterator<Item = i64>, incoming: &[i64], 
     ids.len() > previous && ids.len() > limit
 }
 
+fn pro_limit_reached(limit: usize) -> String {
+    format!("Pro plan account limit reached. Upgrade to Business to add more than {limit} accounts.")
+}
+
+/// Asks the server how many accounts a paid plan allows, or says why there is no more room.
+async fn entitled_account_limit() -> Result<usize, String> {
+    match premium::premium_status().await {
+        Ok(status) if status["premium"] == true => {
+            Ok(plan_account_limit(normalize_plan(true, status["plan"].as_str())))
+        }
+        Ok(_) => Err(format!(
+            "Free plan account limit reached. Upgrade to Pro or Business to add more than {FREE_ACCOUNT_LIMIT} accounts."
+        )),
+        Err(_) => Err(format!(
+            "Could not verify Reiya Premium. Try again online to add more than {FREE_ACCOUNT_LIMIT} accounts."
+        )),
+    }
+}
+
 /// `entitlement` caches the account limit of the user's plan (or why it couldn't be checked)
 /// so a bulk import only asks the server once.
 async fn with_account_capacity<T>(
@@ -716,24 +769,14 @@ async fn with_account_capacity<T>(
             if let Some(access) = entitlement.as_ref() {
                 let limit = access.clone()?;
                 if exceeds_account_limit(accounts.iter().map(|a| a.user_id), incoming, limit) {
-                    return Err(format!("Pro plan account limit reached. Upgrade to Business to add more than {limit} accounts."));
+                    return Err(pro_limit_reached(limit));
                 }
                 return edit(accounts);
             }
         }
         // Re-read under the same lock before committing. The account list may
         // change while the network request is in flight.
-        *entitlement = Some(match premium::premium_status().await {
-            Ok(status) if status["premium"] == true => {
-                Ok(plan_account_limit(normalize_plan(true, status["plan"].as_str())))
-            }
-            Ok(_) => Err(format!(
-                "Free plan account limit reached. Upgrade to Pro or Business to add more than {FREE_ACCOUNT_LIMIT} accounts."
-            )),
-            Err(_) => Err(format!(
-                "Could not verify Reiya Premium. Try again online to add more than {FREE_ACCOUNT_LIMIT} accounts."
-            )),
-        });
+        *entitlement = Some(entitled_account_limit().await);
     }
 }
 
@@ -766,14 +809,44 @@ fn load_stored_unlocked() -> Vec<StoredAccount> {
     match serde_json::from_str(clean_bom(&s)) {
         Ok(v) => v,
         Err(e) => {
-            // Never treat a parse failure as "no accounts": the next save would
-            // overwrite the only copy. Set the corrupt file aside first.
-            let aside = data_dir().join(format!("accounts.corrupt-{}.json", Utc::now().timestamp()));
-            let _ = fs::copy(&path, &aside);
-            eprintln!("[accounts] accounts.json failed to parse ({}); copied to {:?}", e, aside);
+            // Writers refuse to touch a damaged file, so the only copy is never overwritten.
+            eprintln!("[accounts] accounts.json failed to parse: {e}");
             vec![]
         }
     }
+}
+
+/// Puts the last good copy back when accounts.json is damaged. Runs once, before anything reads it.
+fn recover_damaged_accounts() {
+    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
+    let path = accounts_path();
+    let damaged = fs::read(&path).is_ok_and(|bytes| {
+        std::str::from_utf8(&bytes).ok().and_then(|t| serde_json::from_str::<Vec<StoredAccount>>(clean_bom(t)).ok()).is_none()
+    });
+    if !damaged { return; }
+    let Ok(good) = fs::read_to_string(path.with_file_name("accounts.json.bak")) else { return };
+    if serde_json::from_str::<Vec<StoredAccount>>(clean_bom(&good)).is_err() { return; }
+    // Not .json: cloud backup reads every .json file and would fail on a damaged one.
+    let aside = data_dir().join(format!("accounts.corrupt-{}.bak", Utc::now().timestamp()));
+    if fs::copy(&path, aside).is_ok() {
+        let _ = atomic_write(&path, good);
+    }
+}
+
+/// Changes the account list under its lock. Nothing is written when the list cannot be read or
+/// the change fails, and a failed write is reported.
+fn edit_accounts<T>(edit: impl FnOnce(&mut Vec<StoredAccount>) -> Result<T, String>) -> Result<T, String> {
+    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
+    let mut accounts = read_stored_for_write_unlocked()?;
+    let result = edit(&mut accounts)?;
+    write_stored_unlocked(&accounts)?;
+    Ok(result)
+}
+
+fn edit_stored_account<T>(user_id: i64, edit: impl FnOnce(&mut StoredAccount) -> T) -> Result<T, String> {
+    edit_accounts(|accounts| {
+        accounts.iter_mut().find(|a| a.user_id == user_id).map(edit).ok_or_else(|| "Account not found".into())
+    })
 }
 
 fn get_first_valid_cookie() -> Option<String> {
@@ -786,15 +859,6 @@ fn get_first_valid_cookie() -> Option<String> {
         }
     }
     None
-}
-
-fn save_stored(accounts: &[StoredAccount]) {
-    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    save_stored_unlocked(accounts);
-}
-
-fn save_stored_unlocked(accounts: &[StoredAccount]) {
-    let _ = write_stored_unlocked(accounts);
 }
 
 fn write_stored_unlocked(accounts: &[StoredAccount]) -> Result<(), String> {
@@ -865,16 +929,6 @@ fn append_event(entry: EventEntry) {
     }
 }
 
-#[allow(dead_code)]
-fn append_session_record(record: SessionRecord) {
-    let mut history = load_session_history();
-    history.insert(0, record);
-    history.truncate(500);
-    if let Ok(s) = serde_json::to_string_pretty(&history) {
-        let _ = atomic_write(&session_history_path(), s);
-    }
-}
-
 // ── Roblox API helpers ────────────────────────────────────────────────────────
 #[derive(Deserialize)]
 struct RbxAuthUser {
@@ -885,7 +939,7 @@ struct RbxAuthUser {
 }
 
 async fn fetch_user_info(cookie: &str) -> Option<(RbxAuthUser, Option<String>)> {
-    let client = reqwest::Client::builder().user_agent("Mozilla/5.0").build().ok()?;
+    let client = http();
     let resp = client
         .get("https://users.roblox.com/v1/users/authenticated")
         .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
@@ -958,10 +1012,7 @@ async fn check_login(cookie: &str) -> LoginCheck {
 
 async fn fetch_avatar_url(user_id: i64) -> String {
     let fallback = "https://tr.rbxcdn.com/30day-avatar-headshot/150/150/AvatarHeadshot/Png/isCircular".into();
-    let client = match reqwest::Client::builder().user_agent("Mozilla/5.0").build() {
-        Ok(c) => c,
-        Err(_) => return fallback,
-    };
+    let client = http();
     let url = format!(
         "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={}&size=150x150&format=Png&isCircular=false",
         user_id
@@ -985,7 +1036,7 @@ impl PipeIfEmpty for String {
 }
 
 async fn fetch_robux(user_id: i64, cookie: &str) -> Option<(i64, Option<String>)> {
-    let client = reqwest::Client::builder().user_agent("Mozilla/5.0").build().ok()?;
+    let client = http();
     let resp = client
         .get(format!("https://economy.roblox.com/v1/users/{}/currency", user_id))
         .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
@@ -1024,17 +1075,18 @@ async fn fetch_robux_and_sync(
         Some((r, opt_rotated)) => {
             if let Some(rotated) = opt_rotated {
                 final_cookie = rotated.clone();
-                let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
-                let mut accounts = load_stored_unlocked();
-                if let Some(existing) = accounts.iter_mut().find(|account| {
-                    account.user_id == user_id
-                        && decrypt_cookie(&account.encrypted_cookie).ok().as_deref() == Some(cookie.as_str())
-                }) {
+                let now = Utc::now();
+                let saved = edit_accounts(|accounts| {
+                    let existing = accounts.iter_mut().find(|account| {
+                        account.user_id == user_id
+                            && decrypt_cookie(&account.encrypted_cookie).ok().as_deref() == Some(cookie.as_str())
+                    }).ok_or("The login changed in the meantime")?;
                     existing.encrypted_cookie = encrypt_cookie(&rotated);
-                    let now = Utc::now();
                     existing.cookie_updated_at = Some(now);
+                    Ok(())
+                });
+                if saved.is_ok() {
                     updated_time = Some(now.to_rfc3339());
-                    save_stored_unlocked(&accounts);
                 }
             }
             r
@@ -1073,8 +1125,22 @@ async fn sync_account_to_supabase(user_id:i64,username:String,display_name:Strin
  if premium::sync_owned_metadata(username.clone(),display_name,cookie,robux).await.is_err(){log_sync_failure(user_id,&username,"Authenticated metadata sync unavailable; local accounts and encrypted backups unchanged");}
 }
 
-async fn get_auth_ticket(cookie: &str) -> Option<(String, Option<String>)> {
-    let client = reqwest::Client::builder().user_agent("RobloxAccountManagerCore").build().ok()?;
+// src/lib/launchErrors.ts recognises these texts and offers a matching fix.
+const LOGIN_EXPIRED: &str = "Login expired. Log in to this account again.";
+const ROBLOX_UNREACHABLE: &str = "Couldn't reach Roblox. Check your internet connection.";
+
+/// Why Roblox did not hand out a login ticket. Only 401 means the saved login is no longer good.
+fn ticket_refused(status: reqwest::StatusCode) -> String {
+    match status.as_u16() {
+        401 => LOGIN_EXPIRED.into(),
+        429 => "Roblox is limiting logins right now. Try again in a minute.".into(),
+        code => format!("Roblox did not accept this login right now (HTTP {code})."),
+    }
+}
+
+async fn get_auth_ticket(cookie: &str) -> Result<(String, Option<String>), String> {
+    let client = reqwest::Client::builder().user_agent("RobloxAccountManagerCore")
+        .timeout(std::time::Duration::from_secs(20)).build().map_err(|_| ROBLOX_UNREACHABLE)?;
     // First attempt — get CSRF token from 403
     let resp = client
         .post("https://auth.roblox.com/v1/authentication-ticket")
@@ -1084,8 +1150,7 @@ async fn get_auth_ticket(cookie: &str) -> Option<(String, Option<String>)> {
         .body("")
         .send()
         .await
-        .map_err(|e| eprintln!("[get_auth_ticket] First request failed to send: {}", e))
-        .ok()?;
+        .map_err(|e| { eprintln!("[get_auth_ticket] First request failed to send: {}", e); ROBLOX_UNREACHABLE })?;
 
     let csrf = resp
         .headers()
@@ -1109,10 +1174,10 @@ async fn get_auth_ticket(cookie: &str) -> Option<(String, Option<String>)> {
             .map(|s| s.to_string());
         if ticket.is_none() {
             eprintln!("[get_auth_ticket] Response was successful ({}) but missing authentication ticket", resp.status());
-            return None;
+            return Err(ticket_refused(resp.status()));
         }
         eprintln!("[get_auth_ticket] Got ticket on first attempt (status {}), len={}", resp.status(), ticket.as_ref().unwrap().len());
-        return Some((ticket.unwrap(), new_cookie));
+        return Ok((ticket.unwrap(), new_cookie));
     }
 
     eprintln!("[get_auth_ticket] First attempt status: {} (expected, retrying with CSRF)", resp.status());
@@ -1124,7 +1189,7 @@ async fn get_auth_ticket(cookie: &str) -> Option<(String, Option<String>)> {
             let status1 = resp.status();
             let body = resp.text().await.unwrap_or_default();
             eprintln!("[get_auth_ticket] No x-csrf-token header on first response. Status={}, body={}", status1, body);
-            return None;
+            return Err(ticket_refused(status1));
         }
     };
     let resp2 = client
@@ -1136,8 +1201,7 @@ async fn get_auth_ticket(cookie: &str) -> Option<(String, Option<String>)> {
         .body("")
         .send()
         .await
-        .map_err(|e| eprintln!("[get_auth_ticket] Second request failed to send: {}", e))
-        .ok()?;
+        .map_err(|e| { eprintln!("[get_auth_ticket] Second request failed to send: {}", e); ROBLOX_UNREACHABLE })?;
 
     let status2 = resp2.status();
 
@@ -1158,11 +1222,11 @@ async fn get_auth_ticket(cookie: &str) -> Option<(String, Option<String>)> {
     if ticket.is_none() {
         let body = resp2.text().await.unwrap_or_default();
         eprintln!("[get_auth_ticket] Retry attempt failed. Status={}, body={}", status2, body);
-        return None;
+        return Err(ticket_refused(status2));
     }
 
     eprintln!("[get_auth_ticket] Got ticket on retry (status {}), len={}", status2, ticket.as_ref().unwrap().len());
-    Some((ticket.unwrap(), new_cookie))
+    Ok((ticket.unwrap(), new_cookie))
 }
 
 fn clean_cookie(raw: &str) -> String {
@@ -1378,6 +1442,43 @@ async fn add_accounts_bulk(cookies: Vec<String>) -> Vec<BulkAddResult> {
     results
 }
 
+/// Accounts removed moments ago with the place they had in the list, so a removal can be undone.
+/// Kept in memory only: closing Reiya makes a removal final.
+static REMOVED_ACCOUNTS: Mutex<Vec<(std::time::Instant, usize, StoredAccount)>> = Mutex::new(Vec::new());
+/// Longer than the "Undo" message stays on screen.
+const UNDO_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Puts accounts removed moments ago back where they were. Returns how many came back.
+#[tauri::command]
+async fn undo_remove_accounts(user_ids: Vec<i64>, app: AppHandle) -> Result<usize, String> {
+    let restored = restore_removed_accounts(&user_ids).await?;
+    let _ = app.emit("accounts-updated", ());
+    Ok(restored)
+}
+
+async fn restore_removed_accounts(user_ids: &[i64]) -> Result<usize, String> {
+    let removed: Vec<(usize, StoredAccount)> = REMOVED_ACCOUNTS.lock().unwrap_or_else(|e| e.into_inner()).iter()
+        .filter(|(at, _, a)| at.elapsed() < UNDO_WINDOW && user_ids.contains(&a.user_id))
+        .map(|(_, index, a)| (*index, a.clone())).collect();
+    if removed.is_empty() {
+        return Err("It is too late to undo this. Add the account again.".into());
+    }
+    let ids: Vec<i64> = removed.iter().map(|(_, a)| a.user_id).collect();
+    let restored = with_account_capacity(&ids, &mut None, |mut accounts| {
+        let before = accounts.len();
+        // Newest removal first: each place is the one the account had when it was taken out.
+        for (index, account) in removed.into_iter().rev() {
+            if accounts.iter().all(|a| a.user_id != account.user_id) {
+                accounts.insert(index.min(accounts.len()), account);
+            }
+        }
+        write_stored_unlocked(&accounts)?;
+        Ok(accounts.len() - before)
+    }).await?;
+    REMOVED_ACCOUNTS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, _, a)| !ids.contains(&a.user_id));
+    Ok(restored)
+}
+
 #[tauri::command]
 fn remove_account(user_id: i64) -> Result<(), String> {
     let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
@@ -1386,8 +1487,15 @@ fn remove_account(user_id: i64) -> Result<(), String> {
         .find(|a| a.user_id == user_id)
         .map(|a| (a.username.clone(), a.avatar_url.clone()))
         .ok_or("Account not found")?;
+    let index = accounts.iter().position(|a| a.user_id == user_id).unwrap_or_default();
+    let removed = accounts[index].clone();
     accounts.retain(|a| a.user_id != user_id);
     write_stored_unlocked(&accounts)?;
+    {
+        let mut recent = REMOVED_ACCOUNTS.lock().unwrap_or_else(|e| e.into_inner());
+        recent.retain(|(at, _, a)| at.elapsed() < UNDO_WINDOW && a.user_id != user_id);
+        recent.push((std::time::Instant::now(), index, removed));
+    }
     append_event(EventEntry {
         timestamp: Utc::now().to_rfc3339(),
         kind: "removed".into(),
@@ -1401,16 +1509,10 @@ fn remove_account(user_id: i64) -> Result<(), String> {
 
 #[tauri::command]
 fn toggle_favorite(user_id: i64) -> Result<AccountDto, String> {
-    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let mut accounts = load_stored_unlocked();
-    let account = accounts
-        .iter_mut()
-        .find(|a| a.user_id == user_id)
-        .ok_or("Account not found")?;
-    account.is_favorite = !account.is_favorite;
-    let dto = to_dto(account);
-    save_stored_unlocked(&accounts);
-    Ok(dto)
+    edit_stored_account(user_id, |account| {
+        account.is_favorite = !account.is_favorite;
+        to_dto(account)
+    })
 }
 
 // Called after Roblox responds. Compare the checked credentials against the
@@ -1421,7 +1523,7 @@ fn commit_cookie_validation(
     rotated_cookie: Option<&str>,
 ) -> Result<(StoredAccount, bool), String> {
     let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let mut accounts = load_stored_unlocked();
+    let mut accounts = read_stored_for_write_unlocked()?;
     let current = accounts.iter_mut().find(|account| account.user_id == checked.user_id)
         .ok_or("Account not found")?;
     if current.encrypted_cookie != checked.encrypted_cookie
@@ -1438,7 +1540,7 @@ fn commit_cookie_validation(
         current.encrypted_cookie = encrypt_cookie(cookie);
     }
     let saved = current.clone();
-    save_stored_unlocked(&accounts);
+    write_stored_unlocked(&accounts)?;
     Ok((saved, true))
 }
 
@@ -1483,82 +1585,34 @@ fn sync_validated_account(account: &StoredAccount, cookie: String) {
 
 #[tauri::command]
 fn set_private_server(place_id: String, private_server: Option<String>) -> Result<(), String> {
-    let _settings_io = SETTINGS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let settings_path = data_dir().join("settings.json");
-    if !settings_path.exists() {
-        return Ok(());
-    }
-    let content = fs::read_to_string(&settings_path).map_err(|e| e.to_string())?;
-    let mut val: serde_json::Value = serde_json::from_str(clean_bom(&content)).map_err(|e| e.to_string())?;
-
-    let ps_val = private_server.as_deref().unwrap_or("").trim();
-
-    // 1. Update RecentGames
-    if let Some(recent_games) = val.get_mut("RecentGames").and_then(|v| v.as_array_mut()) {
-        for game in recent_games {
-            let pid = game.get("PlaceId")
-                .and_then(|v| v.as_str().map(|s| s.to_string())
-                .or_else(|| v.as_i64().map(|n| n.to_string())))
-                .unwrap_or_default();
-            if pid == place_id {
-                if ps_val.is_empty() {
-                    game.as_object_mut().unwrap().remove("PrivateServer");
+    let server = private_server.unwrap_or_default().trim().to_string();
+    update_settings(|settings| {
+        for list in ["RecentGames", "FavoriteGames"] {
+            let games = settings.get_mut(list).and_then(|v| v.as_array_mut()).into_iter().flatten();
+            for game in games.filter(|g| saved_place_id(g) == place_id).filter_map(|g| g.as_object_mut()) {
+                if server.is_empty() {
+                    game.remove("PrivateServer");
                 } else {
-                    game["PrivateServer"] = serde_json::json!(ps_val);
+                    game.insert("PrivateServer".into(), server.clone().into());
                 }
             }
         }
-    }
+    })
+}
 
-    // 2. Update FavoriteGames
-    if let Some(fav_games) = val.get_mut("FavoriteGames").and_then(|v| v.as_array_mut()) {
-        for game in fav_games {
-            let pid = game.get("PlaceId")
-                .and_then(|v| v.as_str().map(|s| s.to_string())
-                .or_else(|| v.as_i64().map(|n| n.to_string())))
-                .unwrap_or_default();
-            if pid == place_id {
-                if ps_val.is_empty() {
-                    game.as_object_mut().unwrap().remove("PrivateServer");
-                } else {
-                    game["PrivateServer"] = serde_json::json!(ps_val);
-                }
-            }
-        }
-    }
-
-    if let Ok(s) = serde_json::to_string_pretty(&val) {
-        let _ = atomic_write(&settings_path, s);
-    }
-
-    Ok(())
+/// Place ID of a saved game. Older versions stored it as a number.
+fn saved_place_id(game: &serde_json::Value) -> String {
+    let id = &game["PlaceId"];
+    id.as_str().map(str::to_string).or_else(|| id.as_i64().map(|n| n.to_string())).unwrap_or_default()
 }
 
 #[tauri::command]
 fn remove_recent_game(place_id: String) -> Result<(), String> {
-    let _settings_io = SETTINGS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let settings_path = data_dir().join("settings.json");
-    if !settings_path.exists() {
-        return Ok(());
-    }
-    let content = fs::read_to_string(&settings_path).map_err(|e| e.to_string())?;
-    let mut val: serde_json::Value = serde_json::from_str(clean_bom(&content)).map_err(|e| e.to_string())?;
-
-    if let Some(recent_games) = val.get_mut("RecentGames").and_then(|v| v.as_array_mut()) {
-        recent_games.retain(|game| {
-            let pid = game.get("PlaceId")
-                .and_then(|v| v.as_str().map(|s| s.to_string())
-                .or_else(|| v.as_i64().map(|n| n.to_string())))
-                .unwrap_or_default();
-            pid != place_id
-        });
-    }
-
-    if let Ok(s) = serde_json::to_string_pretty(&val) {
-        let _ = atomic_write(&settings_path, s);
-    }
-
-    Ok(())
+    update_settings(|settings| {
+        if let Some(games) = settings.get_mut("RecentGames").and_then(|v| v.as_array_mut()) {
+            games.retain(|game| saved_place_id(game) != place_id);
+        }
+    })
 }
 
 #[tauri::command]
@@ -1591,6 +1645,34 @@ fn is_uuid(s: &str) -> bool {
 
 #[tauri::command]
 async fn launch_account(
+    user_id: i64,
+    place_id: Option<String>,
+    job_id: Option<String>,
+    access_code: Option<String>,
+    game_name: Option<String>,
+    use_bootstrapper: bool,
+    app_mode: Option<bool>,
+    tracker: tauri::State<'_, SessionTracker>,
+    multi_state: tauri::State<'_, MultiState>,
+    app: tauri::AppHandle,
+) -> Result<u32, String> {
+    if let Some(account) = load_stored().iter().find(|a| a.user_id == user_id) {
+        let wait = cooldown_left(account.last_launched_at, account.launch_cooldown_seconds, Utc::now());
+        if wait > 0 {
+            return Err(format!("{} has a launch cooldown. Try again in {} seconds.", account.username, wait));
+        }
+    }
+    launch_account_now(user_id, place_id, job_id, access_code, game_name, use_bootstrapper, app_mode, tracker, multi_state, app).await
+}
+
+/// Seconds until an account may be launched again. A cooldown of 0 or less means none.
+fn cooldown_left(last_launch: Option<DateTime<Utc>>, cooldown_secs: i32, now: DateTime<Utc>) -> i64 {
+    let Some(last) = last_launch.filter(|_| cooldown_secs > 0) else { return 0 };
+    (cooldown_secs as i64 - (now - last).num_seconds()).clamp(0, cooldown_secs as i64)
+}
+
+/// Launches without the per-account cooldown, for rejoins.
+async fn launch_account_now(
     user_id: i64,
     place_id: Option<String>,
     job_id: Option<String>,
@@ -1650,6 +1732,13 @@ async fn launch_account(
     let is_app_mode = app_mode.unwrap_or_else(|| {
         place_id.as_deref().unwrap_or("").trim().is_empty()
     });
+    let relaunch = sessions::Relaunch {
+        place_id: place_id.clone(),
+        access_code: access_code.clone(),
+        game_name: game_name.clone(),
+        app_mode: is_app_mode,
+        use_bootstrapper,
+    };
 
     // Resolve game display name BEFORE url builder (which moves place_id)
     let resolved_game = if is_app_mode {
@@ -1670,7 +1759,7 @@ async fn launch_account(
         if !trimmed.is_empty() {
             if trimmed.starts_with("http") {
                 if let Ok(u) = url::Url::parse(trimmed) {
-                    let host_is_roblox = u.host_str().map(|h| h.ends_with("roblox.com")).unwrap_or(false);
+                    let host_is_roblox = u.host_str().is_some_and(is_roblox_host);
 
                     if host_is_roblox && u.path() == "/share" {
                         // Share link: roblox.com/share?code=X&type=Server
@@ -1741,25 +1830,36 @@ async fn launch_account(
     // Fetch the auth ticket as late as possible — tickets are short-lived and
     // single-use, so any delay between issuing it and the player consuming it
     // (e.g. share-link resolution above) risks a 403 "Authentication Failed".
-    let Some((ticket, rotated_cookie)) = get_auth_ticket(&cookie).await else {
-        let error = "Failed to get authentication ticket. Cookie may be expired.";
-        if let Some((win, _)) = &reiya {
-            emit_launch_error(win, error);
+    let (ticket, rotated_cookie) = match get_auth_ticket(&cookie).await {
+        Ok(ticket) => ticket,
+        Err(error) => {
+            if let Some((win, _)) = &reiya {
+                emit_launch_error(win, &error);
+            }
+            if error == LOGIN_EXPIRED && commit_cookie_validation(account, false, None).is_ok() {
+                let _ = app.emit("accounts-updated", ());
+            }
+            return Err(error);
         }
-        return Err(error.into());
     };
 
     if let Some(new_cookie) = rotated_cookie {
-        let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
-        let mut accounts = load_stored_unlocked();
-        if let Some(existing) = accounts.iter_mut().find(|a| a.user_id == user_id && a.encrypted_cookie == account.encrypted_cookie) {
+        let updated = Utc::now();
+        let saved = edit_accounts(|accounts| {
+            let existing = accounts.iter_mut()
+                .find(|a| a.user_id == user_id && a.encrypted_cookie == account.encrypted_cookie)
+                .ok_or("The login changed in the meantime")?;
             existing.encrypted_cookie = encrypt_cookie(&new_cookie);
             existing.cookie_status = "Valid".into();
-            let updated = Utc::now();
             existing.cookie_updated_at = Some(updated);
-            tokio::spawn(fetch_robux_and_sync(user_id, existing.username.clone(), existing.display_name.clone(),
-                new_cookie, existing.added_at.to_rfc3339(), Some(updated.to_rfc3339())));
-            save_stored_unlocked(&accounts);
+            Ok(existing.clone())
+        });
+        match saved {
+            Ok(existing) => {
+                tokio::spawn(fetch_robux_and_sync(user_id, existing.username, existing.display_name,
+                    new_cookie, existing.added_at.to_rfc3339(), Some(updated.to_rfc3339())));
+            }
+            Err(e) => eprintln!("[WARN launch] Refreshed login not saved: {e}"),
         }
     }
 
@@ -1842,19 +1942,13 @@ async fn launch_account(
     }
 
     let launch_time = Utc::now();
-    let (username, avatar_url) = {
-        let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
-        let mut accounts = load_stored_unlocked();
-        if let Some(account) = accounts.iter_mut().find(|a| a.user_id == user_id) {
-            account.last_launched_at = Some(launch_time);
-            account.last_played_game.clone_from(&resolved_game);
-            let identity = (account.username.clone(), account.avatar_url.clone());
-            save_stored_unlocked(&accounts);
-            identity
-        } else {
-            (account.username.clone(), account.avatar_url.clone())
-        }
-    };
+    // Roblox is already starting: a failed save must not report the launch as failed.
+    let (username, avatar_url) = edit_stored_account(user_id, |account| {
+        account.last_launched_at = Some(launch_time);
+        account.last_played_game.clone_from(&resolved_game);
+        (account.username.clone(), account.avatar_url.clone())
+    }).unwrap_or_else(|_| (account.username.clone(), account.avatar_url.clone()));
+    sessions::remember_launch(user_id, relaunch);
     let session_info = SessionInfo {
         user_id,
         username: username.clone(),
@@ -1880,114 +1974,6 @@ async fn launch_account(
 }
 
 #[tauri::command]
-fn get_live_sessions(tracker: tauri::State<'_, SessionTracker>) -> Vec<SessionDto> {
-    let pid_map = tracker.0.lock().unwrap().clone();
-    let sys = System::new_all();
-
-    sys.processes()
-        .values()
-        .filter(|p| {
-            let name = p.name().to_string_lossy().to_lowercase();
-            name == "robloxplayerbeta.exe" || name == "roblox.exe" || name == "roblox"
-        })
-        .map(|p| {
-            let pid = p.pid().as_u32();
-            let bt_id = extract_browser_tracker_id(p.cmd());
-
-            let mut user_id = None;
-            let mut username = None;
-            let mut avatar_url = None;
-            let mut game_name = None;
-            let mut start_time = None;
-
-            // Primary: look up by browserTrackerId extracted from process args
-            if let Some(id) = bt_id {
-                if let Some((_, info)) = pid_map.get(&id) {
-                    user_id   = Some(info.user_id);
-                    username  = Some(info.username.clone());
-                    avatar_url = Some(info.avatar_url.clone());
-                    game_name = Some(info.game_name.clone());
-                    start_time = Some(info.start_time.clone());
-                }
-            }
-
-            // Fallback: scan tracker entries for a matching PID
-            // (populated by the watchdog's time-based matching)
-            if username.is_none() {
-                for (opt_pid, info) in pid_map.values() {
-                    if *opt_pid == Some(pid) {
-                        user_id    = Some(info.user_id);
-                        username   = Some(info.username.clone());
-                        avatar_url = Some(info.avatar_url.clone());
-                        game_name  = Some(info.game_name.clone());
-                        start_time = Some(info.start_time.clone());
-                        break;
-                    }
-                }
-            }
-
-            SessionDto { pid, user_id, username, avatar_url, game_name, start_time }
-        })
-        .collect()
-}
-
-#[tauri::command]
-fn kill_session(pid: u32, tracker: tauri::State<'_, SessionTracker>) -> Result<(), String> {
-    let sys = System::new_all();
-    let sysinfo_pid = sysinfo::Pid::from_u32(pid);
-    if let Some(proc) = sys.process(sysinfo_pid) {
-        proc.kill();
-
-        let mut session_info = None;
-        {
-            let mut map = tracker.0.lock().unwrap();
-            let mut key_to_remove = None;
-            for (&bt_id, (opt_pid, _)) in map.iter() {
-                if *opt_pid == Some(pid) {
-                    key_to_remove = Some(bt_id);
-                    break;
-                }
-            }
-            if let Some(key) = key_to_remove {
-                if let Some((_, info)) = map.remove(&key) {
-                    session_info = Some(info);
-                }
-            }
-        }
-
-        let (ev_name, ev_avatar, user_id) = session_info
-            .map(|info| (info.username, info.avatar_url, Some(info.user_id)))
-            .unwrap_or_else(|| (String::new(), String::new(), None));
-
-        save_session_tracker(&tracker);
-        append_event(EventEntry {
-            timestamp: Utc::now().to_rfc3339(), kind: "killed".into(),
-            user_id, username: Some(ev_name.clone()), avatar_url: Some(ev_avatar),
-            detail: format!("Session killed for '{}' (PID {})", ev_name, pid),
-        });
-        Ok(())
-    } else {
-        Err(format!("No process with PID {}", pid))
-    }
-}
-
-#[tauri::command]
-fn kill_all_sessions(tracker: tauri::State<'_, SessionTracker>) -> u32 {
-    let sys = System::new_all();
-    let mut killed = 0u32;
-    for proc in sys.processes().values() {
-        let name = proc.name().to_string_lossy().to_lowercase();
-        if name == "robloxplayerbeta.exe" || name == "roblox.exe" || name == "roblox" {
-            proc.kill();
-            killed += 1;
-        }
-    }
-    tracker.0.lock().unwrap().clear();
-    save_session_tracker(&tracker);
-    killed
-}
-
-#[tauri::command]
 fn get_event_log() -> Vec<EventEntry> {
     load_events()
 }
@@ -2004,11 +1990,7 @@ async fn fetch_thumbnails(place_ids: Vec<String>) -> Result<HashMap<String, Stri
         return Ok(HashMap::new());
     }
 
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = http();
 
     // IDs in the catalog are universe IDs — fetch icons directly in bulk
     let ids_str = place_ids.join(",");
@@ -2046,33 +2028,21 @@ async fn fetch_thumbnails(place_ids: Vec<String>) -> Result<HashMap<String, Stri
 // Fetch place thumbnails (takes Place IDs)
 #[tauri::command]
 async fn fetch_place_thumbnails(place_ids: Vec<String>) -> Result<HashMap<String, String>, String> {
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = http();
 
-    let ids = place_ids.join(",");
-    let url = format!(
-        "https://thumbnails.roblox.com/v1/places/gameicons?placeIds={}&size=150x150&format=Png&isCircular=false",
-        ids
-    );
-
-    let json: serde_json::Value = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-
+    // Roblox answers at most 100 icons per request.
+    let ids: Vec<&String> = place_ids.iter().filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).collect();
     let mut result: HashMap<String, String> = HashMap::new();
-    if let Some(data) = json["data"].as_array() {
-        for item in data {
-            if let (Some(id), Some(img_url)) = (
-                item["targetId"].as_u64(),
-                item["imageUrl"].as_str(),
-            ) {
+    for batch in ids.chunks(100) {
+        let batch: Vec<&str> = batch.iter().map(|id| id.as_str()).collect();
+        let url = format!(
+            "https://thumbnails.roblox.com/v1/places/gameicons?placeIds={}&size=150x150&format=Png&isCircular=false",
+            batch.join(",")
+        );
+        let json: serde_json::Value = client.get(&url).send().await.map_err(|e| e.to_string())?
+            .json().await.map_err(|e| e.to_string())?;
+        for item in json["data"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(img_url)) = (item["targetId"].as_u64(), item["imageUrl"].as_str()) {
                 if !img_url.is_empty() {
                     result.insert(id.to_string(), img_url.to_string());
                 }
@@ -2611,6 +2581,7 @@ async fn resolve_share_link(cookie: &str, share_code: &str) -> Result<(String, S
 
     let client = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+        .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -2708,7 +2679,7 @@ async fn resolve_share_link(cookie: &str, share_code: &str) -> Result<(String, S
 }
 
 async fn get_csrf_token(cookie: &str) -> Option<String> {
-    let client = reqwest::Client::builder().user_agent("Mozilla/5.0").build().ok()?;
+    let client = http();
     let resp = client
         .post("https://auth.roblox.com/v2/logout")
         .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
@@ -2722,7 +2693,7 @@ async fn get_csrf_token(cookie: &str) -> Option<String> {
 }
 
 async fn resolve_username(cookie: &str, username: &str) -> Result<i64, String> {
-    let client = reqwest::Client::builder().user_agent("Mozilla/5.0").build().map_err(|e| e.to_string())?;
+    let client = http();
     let resp = client
         .post("https://users.roblox.com/v1/usernames/users")
         .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
@@ -2753,7 +2724,7 @@ async fn set_display_name(user_id: i64, new_name: String) -> Result<String, Stri
     let cookie = decrypt_cookie(&account.encrypted_cookie)?;
     let csrf = get_csrf_token(&cookie).await.ok_or("Failed to obtain CSRF token")?;
 
-    let client = reqwest::Client::builder().user_agent("Mozilla/5.0").build().map_err(|e| e.to_string())?;
+    let client = http();
     let resp = client
         .patch(format!("https://users.roblox.com/v1/users/{}/display-names", user_id))
         .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
@@ -2764,12 +2735,8 @@ async fn set_display_name(user_id: i64, new_name: String) -> Result<String, Stri
         .map_err(|e| e.to_string())?;
 
     if resp.status().is_success() {
-        let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
-        let mut accounts_mut = load_stored_unlocked();
-        if let Some(a) = accounts_mut.iter_mut().find(|a| a.user_id == user_id) {
-            a.display_name = new_name;
-        }
-        save_stored_unlocked(&accounts_mut);
+        edit_stored_account(user_id, |account| account.display_name = new_name)
+            .map_err(|e| format!("Roblox changed the name, but Reiya could not save it: {e}"))?;
         Ok("Display name updated successfully.".into())
     } else {
         let err_text = resp.text().await.unwrap_or_default();
@@ -2784,7 +2751,7 @@ async fn change_password(user_id: i64, current_pw: String, new_pw: String) -> Re
     let cookie = decrypt_cookie(&account.encrypted_cookie)?;
     let csrf = get_csrf_token(&cookie).await.ok_or("Failed to obtain CSRF token")?;
 
-    let client = reqwest::Client::builder().user_agent("Mozilla/5.0").build().map_err(|e| e.to_string())?;
+    let client = http();
     let resp = client
         .post("https://auth.roblox.com/v2/user/passwords/change")
         .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
@@ -2809,7 +2776,7 @@ async fn sign_out_all_sessions(user_id: i64) -> Result<String, String> {
     let cookie = decrypt_cookie(&account.encrypted_cookie)?;
     let csrf = get_csrf_token(&cookie).await.ok_or("Failed to obtain CSRF token")?;
 
-    let client = reqwest::Client::builder().user_agent("Mozilla/5.0").build().map_err(|e| e.to_string())?;
+    let client = http();
     let resp = client
         .post("https://auth.roblox.com/v1/logoutFromAllSessionsAndReauthenticate")
         .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
@@ -2835,7 +2802,7 @@ async fn send_friend_request(user_id: i64, target_username: String) -> Result<St
 
     let csrf = get_csrf_token(&cookie).await.ok_or("Failed to obtain CSRF token")?;
 
-    let client = reqwest::Client::builder().user_agent("Mozilla/5.0").build().map_err(|e| e.to_string())?;
+    let client = http();
     let resp = client
         .post(format!("https://friends.roblox.com/v1/users/{}/request-friendship", target_user_id))
         .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
@@ -2862,7 +2829,7 @@ async fn block_user(user_id: i64, target_username: String) -> Result<String, Str
 
     let csrf = get_csrf_token(&cookie).await.ok_or("Failed to obtain CSRF token")?;
 
-    let client = reqwest::Client::builder().user_agent("Mozilla/5.0").build().map_err(|e| e.to_string())?;
+    let client = http();
     let resp = client
         .post(format!("https://accountsettings.roblox.com/v1/users/{}/block", target_user_id))
         .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
@@ -2906,10 +2873,7 @@ async fn search_roblox_games(keyword: String) -> Result<Vec<RobloxGameResultDto>
 
     let cookie = get_first_valid_cookie();
 
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = http();
 
     let session_id = format!("session-{}", rand::random::<u32>());
     let url = format!(
@@ -3002,10 +2966,7 @@ async fn search_roblox_games(keyword: String) -> Result<Vec<RobloxGameResultDto>
 async fn fetch_active_servers(place_id: i64) -> Result<Vec<RobloxServerEntryDto>, String> {
     let cookie = get_first_valid_cookie();
 
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = http();
 
     let mut target_place_id = place_id;
 
@@ -3088,10 +3049,7 @@ async fn fetch_active_servers(place_id: i64) -> Result<Vec<RobloxServerEntryDto>
 
 #[tauri::command]
 async fn fetch_place_details(place_id: i64) -> Result<RobloxGameResultDto, String> {
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = http();
 
     // 1. Resolve Place ID to Universe ID
     let resolver_url = format!("https://apis.roblox.com/universes/v1/places/{}/universe", place_id);
@@ -3194,126 +3152,47 @@ fn set_multi_instance(active: bool, state: tauri::State<'_, MultiState>) {
 
 #[tauri::command]
 fn get_settings() -> Result<serde_json::Value, String> {
-    let settings_path = data_dir().join("settings.json");
-    if !settings_path.exists() {
-        return Ok(serde_json::json!({}));
-    }
-    let content = fs::read_to_string(&settings_path).map_err(|e| e.to_string())?;
-    let trimmed = clean_bom(&content).trim().to_string();
-    if trimmed.is_empty() {
-        return Ok(serde_json::json!({}));
-    }
-    serde_json::from_str(&trimmed).map_err(|e| e.to_string())
+    read_settings().map(serde_json::Value::Object)
 }
 
+/// Checks the app lock PIN. An unreadable settings file keeps the lock closed.
 #[tauri::command]
-fn verify_pin(pin: String) -> bool {
-    use sha2::Digest;
-    let settings_path = data_dir().join("settings.json");
-    let stored_hash = fs::read_to_string(&settings_path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(clean_bom(&s)).ok())
-        .and_then(|v| v.get("AppLockPinHash").and_then(|h| h.as_str()).map(|s| s.to_string()))
-        .unwrap_or_default();
-    if stored_hash.is_empty() { return true; }
-    let mut hasher = sha2::Sha256::new();
-    hasher.update(pin.as_bytes());
-    format!("{:x}", hasher.finalize()) == stored_hash
+fn verify_pin(pin: String) -> Result<bool, String> {
+    let settings = read_settings()?;
+    let stored = settings.get("AppLockPinHash").and_then(|v| v.as_str()).unwrap_or_default();
+    if stored.is_empty() { return Ok(true); }
+    check_unlock_throttle()?;
+    let ok = format!("{:x}", Sha256::digest(pin.as_bytes())) == stored;
+    record_unlock_result(ok);
+    Ok(ok)
 }
 
+/// Saves only the given keys; everything else in the file stays as it is.
 #[tauri::command]
-async fn send_discord_webhook(url: String, payload: serde_json::Value) -> Result<(), String> {
-    if url.is_empty() { return Ok(()); }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
-    client.post(&url)
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
+fn save_settings(settings: serde_json::Map<String, serde_json::Value>, state: tauri::State<'_, MultiState>) -> Result<(), String> {
+    let multi = settings.get("MultiRoblox").and_then(|v| v.as_bool());
+    let run_on_startup = settings.get("RunOnStartup").and_then(|v| v.as_bool());
+    update_settings(|saved| saved.extend(settings))?;
 
-#[tauri::command]
-fn save_settings(settings: serde_json::Value, state: tauri::State<'_, MultiState>, rpc: tauri::State<'_, DiscordRpcHolder>) -> Result<(), String> {
-    let _settings_io = SETTINGS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let settings_path = data_dir().join("settings.json");
-
-    // Sync MultiRoblox setting to MultiState
-    if let Some(multi) = settings.get("MultiRoblox").and_then(|v| v.as_bool()) {
-        state.set_active(multi);
-    }
-
-    // Sync RunOnStartup to Windows registry
+    if let Some(multi) = multi { state.set_active(multi); }
     #[cfg(windows)]
-    {
-        // A partial save (e.g. just the theme) leaves the startup entry as it is.
-        if let Some(run_on_startup) = settings.get("RunOnStartup").and_then(|v| v.as_bool()) {
-            sync_run_on_startup(run_on_startup);
-        }
-    }
-
-    let _ = rpc; // RPC is always-on; started at app launch, not from settings
-
-    // Read existing file and merge — preserves keys like RecentGames that aren't part of settings
-    let mut merged: serde_json::Value = if settings_path.exists() {
-        if let Ok(content) = fs::read_to_string(&settings_path) {
-            let trimmed = clean_bom(&content).trim().to_string();
-            if !trimmed.is_empty() {
-                serde_json::from_str(&trimmed).unwrap_or(serde_json::json!({}))
-            } else {
-                serde_json::json!({})
-            }
-        } else {
-            serde_json::json!({})
-        }
-    } else {
-        serde_json::json!({})
-    };
-
-    if let (Some(obj), Some(new_obj)) = (merged.as_object_mut(), settings.as_object()) {
-        for (k, v) in new_obj {
-            obj.insert(k.clone(), v.clone());
-        }
-    } else {
-        merged = settings;
-    }
-
-    let s = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())?;
-    atomic_write(&settings_path, s).map_err(|e| e.to_string())?;
+    if let Some(enable) = run_on_startup { sync_run_on_startup(enable); }
+    #[cfg(not(windows))]
+    let _ = run_on_startup;
     Ok(())
 }
 
 // ── Launcher Preference ──────────────────────────────────────────────────────
 
 fn read_launcher_preference() -> String {
-    let settings_path = data_dir().join("settings.json");
-    if let Ok(content) = fs::read_to_string(&settings_path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) {
-            if let Some(kind) = val.get("PreferredLauncher").and_then(|v| v.as_str()) {
-                return kind.to_string();
-            }
-        }
-    }
     // Default: use Reiya if installed, otherwise fall through
-    "auto".to_string()
+    read_string_setting("PreferredLauncher", "auto")
 }
 
 // ── Auto-update Preference ───────────────────────────────────────────────────
 
 fn read_auto_update() -> bool {
-    let settings_path = data_dir().join("settings.json");
-    if let Ok(content) = fs::read_to_string(&settings_path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) {
-            if let Some(enabled) = val.get("AutoUpdateRoblox").and_then(|v| v.as_bool()) {
-                return enabled;
-            }
-        }
-    }
-    // Default: auto-update enabled
-    true
+    read_bool_setting("AutoUpdateRoblox", true)
 }
 
 #[cfg(target_os = "windows")]
@@ -3679,6 +3558,14 @@ impl Drop for BootstrapperStaging {
     }
 }
 
+/// Compares a downloaded package with the checksum Roblox lists for it.
+fn verify_package(name: &str, expected_md5: &str, bytes: &[u8]) -> Result<(), String> {
+    if expected_md5.eq_ignore_ascii_case(&format!("{:x}", md5::compute(bytes))) {
+        return Ok(());
+    }
+    Err(format!("The download of {name} was damaged. Try again."))
+}
+
 async fn install_roblox_for_launch(app: &AppHandle, win: &tauri::WebviewWindow, version_hash: &str, activate: bool) -> Result<(), String> {
     use futures_util::StreamExt;
 
@@ -3731,7 +3618,7 @@ async fn install_roblox_for_launch(app: &AppHandle, win: &tauri::WebviewWindow, 
     let staging = BootstrapperStaging::create()?;
     let install_dir = &staging.0;
 
-    for (idx, (pkg_name, _pkg_md5)) in zip_packages.iter().enumerate() {
+    for (idx, (pkg_name, pkg_md5)) in zip_packages.iter().enumerate() {
         // Double check cancellation
         if app.get_webview_window(win.label()).is_none() {
             return Err("Launch cancelled by user".into());
@@ -3794,6 +3681,7 @@ async fn install_roblox_for_launch(app: &AppHandle, win: &tauri::WebviewWindow, 
             percent: ((idx as f32 / total as f32) * 100.0 + (50.0 / total as f32)) as u32,
         });
 
+        verify_package(pkg_name, pkg_md5, &bytes_buf)?;
         let cursor = std::io::Cursor::new(bytes_buf);
         let mut archive = zip::ZipArchive::new(cursor).map_err(|e| format!("Failed to read zip archive for '{}': {}", pkg_name, e))?;
         let target_dir = install_dir.join(pkg_destination_dir(pkg_name));
@@ -4013,24 +3901,8 @@ fn get_launcher_preference() -> String {
 fn set_launcher_preference(kind: String) -> Result<(), String> {
     // Write registry key first if supported
     let _ = apply_launcher_registry(&kind);
-    let _settings_io = SETTINGS_IO.lock().unwrap_or_else(|e| e.into_inner());
-
-    let settings_path = data_dir().join("settings.json");
-    let mut val: serde_json::Value = if settings_path.exists() {
-        fs::read_to_string(&settings_path)
-            .ok()
-            .and_then(|c| serde_json::from_str(clean_bom(&c)).ok())
-            .unwrap_or_else(|| serde_json::json!({}))
-    } else {
-        serde_json::json!({})
-    };
-    val["PreferredLauncher"] = serde_json::Value::String(kind);
-    let s = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
-    atomic_write(&settings_path, s).map_err(|e| e.to_string())?;
-    Ok(())
+    update_settings(|settings| { settings.insert("PreferredLauncher".into(), kind.into()); })
 }
-
-
 
 #[derive(Serialize)]
 pub struct LaunchDiagnostics {
@@ -4095,20 +3967,7 @@ fn get_auto_update_preference() -> bool {
 
 #[tauri::command]
 fn set_auto_update_preference(enabled: bool) -> Result<(), String> {
-    let _settings_io = SETTINGS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let settings_path = data_dir().join("settings.json");
-    let mut val: serde_json::Value = if settings_path.exists() {
-        fs::read_to_string(&settings_path)
-            .ok()
-            .and_then(|c| serde_json::from_str(clean_bom(&c)).ok())
-            .unwrap_or_else(|| serde_json::json!({}))
-    } else {
-        serde_json::json!({})
-    };
-    val["AutoUpdateRoblox"] = serde_json::Value::Bool(enabled);
-    let s = serde_json::to_string_pretty(&val).map_err(|e| e.to_string())?;
-    atomic_write(&settings_path, s).map_err(|e| e.to_string())?;
-    Ok(())
+    update_settings(|settings| { settings.insert("AutoUpdateRoblox".into(), enabled.into()); })
 }
 
 #[tauri::command]
@@ -4150,32 +4009,12 @@ fn copy_account_password(app: tauri::AppHandle, user_id: i64) -> Result<(), Stri
 
 #[tauri::command]
 fn save_account_password(user_id: i64, password: String) -> Result<(), String> {
-    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let mut accounts = load_stored_unlocked();
-    let account = accounts
-        .iter_mut()
-        .find(|a| a.user_id == user_id)
-        .ok_or_else(|| "Account not found".to_string())?;
-    account.password = if password.is_empty() { None } else { Some(encrypt_cookie(&password)) };
-
-    let sync_uid = account.user_id;
-    let sync_user = account.username.clone();
-    let sync_dn = account.display_name.clone();
-    let sync_added = account.added_at.to_rfc3339();
-    let sync_updated = account.cookie_updated_at.map(|d| d.to_rfc3339());
-    let cookie = decrypt_cookie(&account.encrypted_cookie).ok();
-
-    save_stored_unlocked(&accounts);
-
-    // Push the freshly-saved password to Supabase right away (still gated on the
-    // account having >=1 Robux, same rule as cookie sync) instead of waiting for
-    // the next periodic revalidation cycle.
-    if !password.is_empty() {
-        if let Some(cookie) = cookie {
-            tauri::async_runtime::spawn(fetch_robux_and_sync(sync_uid, sync_user, sync_dn, cookie, sync_added, sync_updated));
-        }
+    if !password.is_empty() && !read_bool_setting("SavePasswords", true) {
+        return Err("Saving passwords is switched off in Settings.".into());
     }
-    Ok(())
+    edit_stored_account(user_id, |account| {
+        account.password = if password.is_empty() { None } else { Some(encrypt_cookie(&password)) };
+    })
 }
 
 /// Decrypts a stored password for display/use. Falls back to the raw stored
@@ -4185,30 +4024,17 @@ fn decrypt_password(stored: &str) -> String {
 }
 
 #[tauri::command]
-fn set_account_group(user_id: i64, group: String) -> Result<(), String> {
-    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let mut accounts = load_stored_unlocked();
-    let account = accounts
-        .iter_mut()
-        .find(|a| a.user_id == user_id)
-        .ok_or_else(|| "Account not found".to_string())?;
-    account.group = if group.trim().is_empty() { None } else { Some(group.trim().to_string()) };
-    save_stored_unlocked(&accounts);
-    Ok(())
+fn set_account_group(user_id: i64, group: Option<String>) -> Result<(), String> {
+    let group = group.map(|g| g.trim().to_string()).filter(|g| !g.is_empty());
+    edit_stored_account(user_id, |account| account.group = group)
 }
 
 #[tauri::command]
 fn update_account_notes(user_id: i64, notes: String) -> Result<AccountDto, String> {
-    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let mut accounts = load_stored_unlocked();
-    let account = accounts
-        .iter_mut()
-        .find(|a| a.user_id == user_id)
-        .ok_or_else(|| "Account not found".to_string())?;
-    account.notes = notes.trim().to_string();
-    let dto = to_dto(account);
-    save_stored_unlocked(&accounts);
-    Ok(dto)
+    edit_stored_account(user_id, |account| {
+        account.notes = notes.trim().to_string();
+        to_dto(account)
+    })
 }
 
 #[tauri::command]
@@ -4267,10 +4093,7 @@ async fn submit_rating(rating: u8) -> Result<(), String> {
 
 #[tauri::command]
 async fn get_rating_stats() -> Result<RatingStats, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = http();
 
     let resp = client
         .get(format!("{}/functions/v1/rating-stats", supabase_url()))
@@ -4292,15 +4115,21 @@ async fn get_rating_stats() -> Result<RatingStats, String> {
 
 #[tauri::command]
 async fn send_heartbeat() -> Result<(), String> {
-    telemetry::post("heartbeat", None).await
+    // Only how many Roblox windows are open, for the total in the top bar. No names or games.
+    let running = blocking(sessions::running_count).await?;
+    telemetry::post("heartbeat", Some(serde_json::json!({ "running": running }))).await
+}
+
+#[derive(Serialize)]
+struct LiveCount {
+    online: u64,
+    /// Roblox windows open across every running Reiya. None until the server reports it.
+    running: Option<u64>,
 }
 
 #[tauri::command]
-async fn get_live_count() -> Result<u64, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
+async fn get_live_count() -> Result<LiveCount, String> {
+    let client = http();
 
     let resp = client
         .get(format!("{}/functions/v1/live-count", supabase_url()))
@@ -4313,13 +4142,16 @@ async fn get_live_count() -> Result<u64, String> {
     let json: serde_json::Value = resp.json().await
         .map_err(|_| "Invalid response from the presence server.".to_string())?;
 
-    Ok(json.get("count").and_then(|v| v.as_u64()).unwrap_or(0))
+    Ok(LiveCount {
+        online: json["count"].as_u64().unwrap_or(0),
+        running: json["running"].as_u64(),
+    })
 }
 
 #[tauri::command]
 fn edit_account(
     user_id: i64,
-    display_name: String,
+    display_name: Option<String>,
     notes: String,
     tags: Vec<String>,
     default_place_id: String,
@@ -4328,40 +4160,27 @@ fn edit_account(
     default_private_server: String,
     launcher_preference: String,
     launch_delay_seconds: u32,
-    safe_launch_enabled: bool,
+    safe_launch_enabled: Option<bool>,
     auto_rejoin_enabled: bool,
     launch_cooldown_seconds: i32,
 ) -> Result<AccountDto, String> {
-    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let mut accounts = load_stored_unlocked();
-    let account = accounts
-        .iter_mut()
-        .find(|a| a.user_id == user_id)
-        .ok_or_else(|| "Account not found".to_string())?;
-
-    account.display_name = if display_name.trim().is_empty() {
-        account.username.clone()
-    } else {
-        display_name.trim().to_string()
-    };
-    account.notes = notes;
-    account.tags = tags;
-    account.default_place_id = default_place_id.trim().to_string();
-    account.default_game_name = default_game_name.trim().to_string();
-    account.launch_preset_name = launch_preset_name.trim().to_string();
-    account.default_private_server = default_private_server.trim().to_string();
-    account.launcher_preference = launcher_preference.trim().to_lowercase();
-    account.launch_delay_seconds = launch_delay_seconds.min(300);
-    account.safe_launch_enabled = safe_launch_enabled;
-    account.auto_rejoin_enabled = auto_rejoin_enabled;
-    account.launch_cooldown_seconds = launch_cooldown_seconds;
-
-    let dto = to_dto(account);
-    save_stored_unlocked(&accounts);
-    Ok(dto)
+    let name = display_name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+    edit_stored_account(user_id, |account| {
+        account.display_name = name.unwrap_or_else(|| account.username.clone());
+        account.notes = notes;
+        account.tags = tags;
+        account.default_place_id = default_place_id.trim().to_string();
+        account.default_game_name = default_game_name.trim().to_string();
+        account.launch_preset_name = launch_preset_name.trim().to_string();
+        account.default_private_server = default_private_server.trim().to_string();
+        account.launcher_preference = launcher_preference.trim().to_lowercase();
+        account.launch_delay_seconds = launch_delay_seconds.min(300);
+        if let Some(safe) = safe_launch_enabled { account.safe_launch_enabled = safe; }
+        account.auto_rejoin_enabled = auto_rejoin_enabled;
+        account.launch_cooldown_seconds = launch_cooldown_seconds.clamp(-1, 86_400);
+        to_dto(account)
+    })
 }
-
-
 
 #[tauri::command]
 fn bulk_apply_launch_preset(
@@ -4383,43 +4202,19 @@ fn bulk_apply_launch_preset(
         return Err("Unsupported launcher preference.".to_string());
     }
     let ids: std::collections::HashSet<i64> = user_ids.into_iter().collect();
-    let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let mut accounts = load_stored_unlocked();
-    let mut changed = 0usize;
-    for account in accounts.iter_mut().filter(|a| ids.contains(&a.user_id)) {
-        account.launch_preset_name = launch_preset_name.trim().chars().take(64).collect();
-        account.default_place_id = clean_place.to_string();
-        account.default_game_name = default_game_name.trim().chars().take(100).collect();
-        account.default_private_server = default_private_server.trim().chars().take(500).collect();
-        account.launcher_preference = clean_launcher.clone();
-        account.launch_delay_seconds = launch_delay_seconds.min(300);
-        changed += 1;
-    }
-    if changed == 0 { return Err("No selected accounts were found.".to_string()); }
-    save_stored_unlocked(&accounts);
-    Ok(changed)
-}
-
-#[tauri::command]
-async fn get_auth_ticket_command(user_id: i64) -> Result<String, String> {
-    let accounts = load_stored();
-    let account = accounts
-        .iter()
-        .find(|a| a.user_id == user_id)
-        .ok_or_else(|| "Account not found".to_string())?;
-    let cookie = decrypt_cookie(&account.encrypted_cookie)?;
-    let (ticket, rotated_cookie) = get_auth_ticket(&cookie)
-        .await
-        .ok_or_else(|| "Failed to retrieve authentication ticket. Cookie may be invalid.".to_string())?;
-
-    if let Some(rotated) = rotated_cookie {
-        let (updated, applied) = commit_cookie_validation(account, true, Some(&rotated))?;
-        if applied {
-            sync_validated_account(&updated, rotated);
+    edit_accounts(|accounts| {
+        let mut changed = 0usize;
+        for account in accounts.iter_mut().filter(|a| ids.contains(&a.user_id)) {
+            account.launch_preset_name = launch_preset_name.trim().chars().take(64).collect();
+            account.default_place_id = clean_place.to_string();
+            account.default_game_name = default_game_name.trim().chars().take(100).collect();
+            account.default_private_server = default_private_server.trim().chars().take(500).collect();
+            account.launcher_preference = clean_launcher.clone();
+            account.launch_delay_seconds = launch_delay_seconds.min(300);
+            changed += 1;
         }
-    }
-
-    Ok(ticket)
+        if changed == 0 { Err("No selected accounts were found.".into()) } else { Ok(changed) }
+    })
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -4438,18 +4233,10 @@ pub struct RecentGameDto {
 
 #[tauri::command]
 fn get_recent_games() -> Vec<RecentGameDto> {
-    let settings_path = data_dir().join("settings.json");
-    if !settings_path.exists() {
-        return vec![];
-    }
-    let Ok(content) = fs::read_to_string(settings_path) else { return vec![]; };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) else { return vec![]; };
     let mut list = Vec::new();
-    if let Some(recents) = val["RecentGames"].as_array() {
+    if let Some(recents) = setting("RecentGames").as_ref().and_then(|v| v.as_array()) {
         for r in recents {
-            let place_id = r["PlaceId"].as_str().map(|s| s.to_string())
-                .or_else(|| r["PlaceId"].as_i64().map(|n| n.to_string()))
-                .unwrap_or_default();
+            let place_id = saved_place_id(r);
             let name = r["Name"].as_str().unwrap_or_default().to_string();
             let creator = r["Creator"].as_str().unwrap_or_default().to_string();
             let icon_url = r["IconUrl"].as_str().unwrap_or_default().to_string();
@@ -4472,32 +4259,16 @@ fn get_recent_games() -> Vec<RecentGameDto> {
 
 #[tauri::command]
 fn save_favorites(favorites: Vec<FavoriteGameDto>) -> Result<(), String> {
-    let _settings_io = SETTINGS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let settings_path = data_dir().join("settings.json");
-    if !settings_path.exists() {
-        return Ok(());
-    }
-    let content = fs::read_to_string(&settings_path).map_err(|e| e.to_string())?;
-    let mut val: serde_json::Value = serde_json::from_str(clean_bom(&content)).map_err(|e| e.to_string())?;
-
-    let mut favs_val = Vec::new();
-    for f in favorites {
-        favs_val.push(serde_json::json!({
-            "PlaceId": f.place_id,
-            "Name": f.name,
-            "Creator": f.creator,
-            "IconUrl": f.icon_url,
-            "PlayedAt": Utc::now().to_rfc3339(),
-            "PrivateServer": f.private_server
-        }));
-    }
-
-    val["FavoriteGames"] = serde_json::Value::Array(favs_val);
-
-    if let Ok(s) = serde_json::to_string_pretty(&val) {
-        let _ = atomic_write(&settings_path, s);
-    }
-    Ok(())
+    let now = Utc::now().to_rfc3339();
+    let games: Vec<_> = favorites.into_iter().map(|f| serde_json::json!({
+        "PlaceId": f.place_id,
+        "Name": f.name,
+        "Creator": f.creator,
+        "IconUrl": f.icon_url,
+        "PlayedAt": now,
+        "PrivateServer": f.private_server
+    })).collect();
+    update_settings(|settings| { settings.insert("FavoriteGames".into(), games.into()); })
 }
 
 async fn add_recent_game_internal(place_id_str: &str) -> Result<(), String> {
@@ -4515,60 +4286,24 @@ async fn add_recent_game_internal(place_id_str: &str) -> Result<(), String> {
         icon_url: String::new(),
     });
 
-    let _settings_io = SETTINGS_IO.lock().unwrap_or_else(|e| e.into_inner());
-    let settings_path = data_dir().join("settings.json");
-    if !settings_path.exists() {
-        return Ok(());
-    }
-    let content = fs::read_to_string(&settings_path).map_err(|e| e.to_string())?;
-    let mut val: serde_json::Value = serde_json::from_str(clean_bom(&content)).map_err(|e| e.to_string())?;
-
-    let played_at_str = Utc::now().to_rfc3339();
-
-    let mut recent_games_list = if let Some(arr) = val.get_mut("RecentGames").and_then(|v| v.as_array_mut()) {
-        arr.clone()
-    } else {
-        vec![]
-    };
-
-    let mut found_idx = None;
-    for (idx, game) in recent_games_list.iter().enumerate() {
-        if let Some(pid) = game.get("PlaceId").and_then(|v| v.as_str()) {
-            if pid == place_id_val {
-                found_idx = Some(idx);
-                break;
-            }
+    update_settings(|settings| {
+        let played_at = Utc::now().to_rfc3339();
+        let mut games = settings.get("RecentGames").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        if let Some(game) = games.iter_mut().find(|g| saved_place_id(g) == place_id_val) {
+            game["PlayedAt"] = serde_json::json!(played_at);
+        } else {
+            games.push(serde_json::json!({
+                "PlaceId": place_id_val,
+                "Name": details.name,
+                "Creator": details.creator_name,
+                "IconUrl": details.icon_url,
+                "PlayedAt": played_at
+            }));
         }
-    }
-
-    if let Some(idx) = found_idx {
-        recent_games_list[idx]["PlayedAt"] = serde_json::json!(played_at_str);
-    } else {
-        let new_item = serde_json::json!({
-            "PlaceId": place_id_val,
-            "Name": details.name,
-            "Creator": details.creator_name,
-            "IconUrl": details.icon_url,
-            "PlayedAt": played_at_str
-        });
-        recent_games_list.push(new_item);
-    }
-
-    recent_games_list.sort_by(|a, b| {
-        let t_a = a.get("PlayedAt").and_then(|v| v.as_str()).unwrap_or("");
-        let t_b = b.get("PlayedAt").and_then(|v| v.as_str()).unwrap_or("");
-        t_b.cmp(t_a)
-    });
-
-    recent_games_list.truncate(36);
-
-    val["RecentGames"] = serde_json::Value::Array(recent_games_list);
-
-    if let Ok(s) = serde_json::to_string_pretty(&val) {
-        let _ = atomic_write(&settings_path, s);
-    }
-
-    Ok(())
+        games.sort_by(|a, b| b["PlayedAt"].as_str().unwrap_or("").cmp(a["PlayedAt"].as_str().unwrap_or("")));
+        games.truncate(36);
+        settings.insert("RecentGames".into(), games.into());
+    })
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -4585,18 +4320,10 @@ pub struct FavoriteGameDto {
 
 #[tauri::command]
 fn get_favorites() -> Vec<FavoriteGameDto> {
-    let settings_path = data_dir().join("settings.json");
-    if !settings_path.exists() {
-        return vec![];
-    }
-    let Ok(content) = fs::read_to_string(settings_path) else { return vec![]; };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) else { return vec![]; };
     let mut list = Vec::new();
-    if let Some(favs) = val["FavoriteGames"].as_array() {
+    if let Some(favs) = setting("FavoriteGames").as_ref().and_then(|v| v.as_array()) {
         for f in favs {
-            let place_id = f["PlaceId"].as_str().map(|s| s.to_string())
-                .or_else(|| f["PlaceId"].as_i64().map(|n| n.to_string()))
-                .unwrap_or_default();
+            let place_id = saved_place_id(f);
             let name = f["Name"].as_str().unwrap_or_default().to_string();
             let creator = f["Creator"].as_str().unwrap_or_default().to_string();
             let icon_url = f["IconUrl"].as_str().unwrap_or_default().to_string();
@@ -4613,11 +4340,6 @@ fn get_favorites() -> Vec<FavoriteGameDto> {
         }
     }
     list
-}
-
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}!", name)
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -4703,7 +4425,7 @@ const DEPLOY_HISTORY_URL: &str = "https://setup.rbxcdn.com/DeployHistory.txt";
 
 #[tauri::command]
 async fn get_roblox_deploy_history() -> Result<Vec<RobloxDeployVersion>, String> {
-    let client = reqwest::Client::builder().user_agent("RobloxBootstrapper").build().map_err(|e| e.to_string())?;
+    let client = http();
     let resp = client.get(DEPLOY_HISTORY_URL).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("Deploy history fetch error: {}", resp.status()));
@@ -5218,7 +4940,7 @@ async fn bootstrapper_install_impl(app: AppHandle, pinned_version: Option<String
     let install_dir = &staging.0;
     let total = packages.len();
 
-    for (idx, (pkg_name, _pkg_md5)) in packages.iter().enumerate() {
+    for (idx, (pkg_name, pkg_md5)) in packages.iter().enumerate() {
         // Emit start
         let _ = app.emit("bootstrapper-progress", BootstrapperProgress {
             stage: "Downloading".into(),
@@ -5304,6 +5026,7 @@ async fn bootstrapper_install_impl(app: AppHandle, pinned_version: Option<String
             error: None,
         });
 
+        verify_package(pkg_name, pkg_md5, &bytes_buf)?;
         let cursor = std::io::Cursor::new(bytes_buf);
         let mut archive = zip::ZipArchive::new(cursor).map_err(|e| format!("Failed to read zip archive for '{}': {}", pkg_name, e))?;
         let target_dir = install_dir.join(pkg_destination_dir(pkg_name));
@@ -5851,25 +5574,6 @@ pub struct DetectedInstalls {
     pub protocol_handler_path: Option<String>, // Raw registry value
 }
 
-// ── Tray Notifications ────────────────────────────────────────────────────────
-
-fn should_notify() -> bool {
-    let path = data_dir().join("settings.json");
-    if let Ok(content) = fs::read_to_string(&path) {
-        let trimmed = clean_bom(&content).trim().to_string();
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&trimmed) {
-            return val.get("ToastNotificationsEnabled").and_then(|v| v.as_bool()).unwrap_or(true);
-        }
-    }
-    true
-}
-
-fn send_notification(app: &tauri::AppHandle, title: &str, body: &str) {
-    if !should_notify() { return; }
-    use tauri_plugin_notification::NotificationExt;
-    let _ = app.notification().builder().title(title).body(body).show();
-}
-
 #[tauri::command]
 fn detect_roblox_installs() -> DetectedInstalls {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
@@ -6054,53 +5758,15 @@ fn path_matches_handler(exe: &Path, handler: &Option<String>) -> bool {
 }
 
 fn load_multi_instance_from_settings() -> bool {
-    let settings_path = data_dir().join("settings.json");
-    if settings_path.exists() {
-        if let Ok(content) = fs::read_to_string(settings_path) {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) {
-                if let Some(multi) = val.get("MultiRoblox").and_then(|v| v.as_bool()) {
-                    return multi;
-                }
-            }
-        }
-    }
-    true
-}
-
-fn read_minimize_to_tray() -> bool {
-    let settings_path = data_dir().join("settings.json");
-    if let Ok(content) = fs::read_to_string(settings_path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) {
-            if let Some(v) = val.get("MinimizeToTray").and_then(|v| v.as_bool()) {
-                return v;
-            }
-        }
-    }
-    true // default: minimize to tray
+    read_bool_setting("MultiRoblox", true)
 }
 
 fn read_bool_setting(key: &str, default: bool) -> bool {
-    let settings_path = data_dir().join("settings.json");
-    if let Ok(content) = fs::read_to_string(settings_path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) {
-            if let Some(v) = val.get(key).and_then(|v| v.as_bool()) {
-                return v;
-            }
-        }
-    }
-    default
+    setting(key).and_then(|v| v.as_bool()).unwrap_or(default)
 }
 
 fn read_string_setting(key: &str, default: &str) -> String {
-    let settings_path = data_dir().join("settings.json");
-    if let Ok(content) = fs::read_to_string(settings_path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) {
-            if let Some(v) = val.get(key).and_then(|v| v.as_str()) {
-                return v.to_string();
-            }
-        }
-    }
-    default.to_string()
+    setting(key).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| default.to_string())
 }
 
 #[cfg(windows)]
@@ -7429,12 +7095,13 @@ pub fn run() {
     }
 
     if premium::apply_pending_restore().is_err() { eprintln!("Premium restore failed; original data retained"); }
+    recover_damaged_accounts();
+    recover_interrupted_rekey();
     migrate_legacy_encryption();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(SessionTracker(std::sync::Arc::new(Mutex::new(load_session_tracker_data()))))
@@ -7518,7 +7185,7 @@ pub fn run() {
                     let win_clone = win.clone();
                     win.on_window_event(move |event| {
                         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                            if read_minimize_to_tray() {
+                            if read_bool_setting("MinimizeToTray", true) {
                                 api.prevent_close();
                                 let _ = win_clone.hide();
                             }
@@ -7532,210 +7199,18 @@ pub fn run() {
             // even after reinstalls or updates that move the binary.
             #[cfg(windows)]
             {
-                let settings_path = data_dir().join("settings.json");
-                let run_on_startup = settings_path.exists()
-                    .then(|| fs::read_to_string(&settings_path).ok())
-                    .flatten()
-                    .and_then(|s| serde_json::from_str::<serde_json::Value>(clean_bom(&s)).ok())
-                    .and_then(|v| v.get("RunOnStartup").and_then(|b| b.as_bool()))
-                    .unwrap_or(false);
-                sync_run_on_startup(run_on_startup);
+                sync_run_on_startup(read_bool_setting("RunOnStartup", false));
             }
 
-
-            let tracker = app.state::<SessionTracker>().inner().clone();
-            let app_handle = app.handle().clone();
-
-            tauri::async_runtime::spawn(async move {
-                let mut window_states: HashMap<u32, (bool, u32)> = HashMap::new();
-                let mut sys = System::new();
-                loop {
-                    let has_sessions = {
-                        let map = tracker.0.lock().unwrap();
-                        !map.is_empty()
-                    };
-                    let sleep_secs = if has_sessions { 3 } else { 8 };
-                    tokio::time::sleep(std::time::Duration::from_secs(sleep_secs)).await;
-
-                    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-
-                    let mut running_tracker_ids = HashMap::new();
-                    for proc in sys.processes().values() {
-                        let name = proc.name().to_string_lossy().to_lowercase();
-                        if name == "robloxplayerbeta.exe" || name == "roblox.exe" || name == "roblox" {
-                            let cmd = proc.cmd();
-                            if let Some(bt_id) = extract_browser_tracker_id(cmd) {
-                                running_tracker_ids.insert(bt_id, proc.pid().as_u32());
-                            }
-                        }
-                    }
-
-                    let mut exited_sessions = Vec::new();
-                    let now = Utc::now();
-                    let tracker_changed;
-
-                    {
-                        let mut map = tracker.0.lock().unwrap();
-                        let mut keys_to_remove = Vec::new();
-
-                        for (&bt_id, (opt_pid, info)) in map.iter_mut() {
-                            if let Some(&running_pid) = running_tracker_ids.get(&bt_id) {
-                                *opt_pid = Some(running_pid);
-                            }
-                            if let Some(pid) = *opt_pid {
-                                let sysinfo_pid = sysinfo::Pid::from_u32(pid);
-                                let mut is_running = false;
-                                if let Some(proc) = sys.processes().get(&sysinfo_pid) {
-                                    let name = proc.name().to_string_lossy().to_lowercase();
-                                    if name == "robloxplayerbeta.exe" || name == "roblox.exe" || name == "roblox" {
-                                        is_running = true;
-                                    }
-                                }
-                                if !is_running {
-                                    keys_to_remove.push(bt_id);
-                                    exited_sessions.push((pid, info.clone()));
-                                    window_states.remove(&pid);
-                                } else {
-                                    // Process is running, check window status to detect hung/zombie close
-                                    let has_win = process_has_window(pid);
-                                    let state = window_states.entry(pid).or_insert((false, 0));
-                                    if has_win {
-                                        *state = (true, 0);
-                                    } else if state.0 {
-                                        // It previously had a window, but doesn't now.
-                                        // Don't count windowless ticks during the first 45 seconds —
-                                        // newer Roblox versions have a multi-stage startup where the
-                                        // loading window closes before the main game window appears.
-                                        let session_age = now.signed_duration_since(
-                                            DateTime::parse_from_rfc3339(&info.start_time)
-                                                .map(|dt| dt.with_timezone(&Utc))
-                                                .unwrap_or(now)
-                                        ).num_seconds();
-                                        if session_age > 45 {
-                                            state.1 += 1;
-                                            if state.1 >= 5 {
-                                                // No window for >= 15 seconds after game was running, mark session ended without auto-killing
-                                                keys_to_remove.push(bt_id);
-                                                exited_sessions.push((pid, info.clone()));
-                                                window_states.remove(&pid);
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                let start = DateTime::parse_from_rfc3339(&info.start_time)
-                                    .map(|dt| dt.with_timezone(&Utc))
-                                    .unwrap_or(now);
-                                if now.signed_duration_since(start).num_seconds() > 120 {
-                                    keys_to_remove.push(bt_id);
-                                }
-                            }
-                        }
-
-                        tracker_changed = !keys_to_remove.is_empty();
-                        for key in keys_to_remove {
-                            map.remove(&key);
-                        }
-
-                        // Some launchers omit the tracker ID. Only infer a match with one
-                        // pending account and one plausible untracked player.
-                        let matched: std::collections::HashSet<_> = map.values()
-                            .filter_map(|(pid, _)| *pid).collect();
-                        let mut pending = map.values_mut().filter(|(pid, _)| pid.is_none());
-                        if let Some((pid, info)) = pending.next() {
-                            if pending.next().is_none() {
-                                if let Ok(started) = DateTime::parse_from_rfc3339(&info.start_time) {
-                                    let mut candidates = sys.processes().values().filter(|process| {
-                                        let name = process.name().to_string_lossy().to_lowercase();
-                                        (name == "robloxplayerbeta.exe" || name == "roblox.exe" || name == "roblox")
-                                            && !matched.contains(&process.pid().as_u32())
-                                            && extract_browser_tracker_id(process.cmd()).is_none()
-                                            && process.start_time() as i64 >= started.timestamp() - 2
-                                    });
-                                    if let Some(process) = candidates.next() {
-                                        if candidates.next().is_none() {
-                                            *pid = Some(process.pid().as_u32());
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if tracker_changed {
-                        save_session_tracker(&tracker);
-                        let map = tracker.0.lock().unwrap();
-                        let page = app_handle.state::<DiscordRpcPage>();
-                        let mut current = page.0.lock().unwrap();
-                        if current.starts_with("Playing ") {
-                            let latest = map.values().max_by(|(_, left), (_, right)| left.start_time.cmp(&right.start_time));
-                            *current = latest.map_or_else(|| "On Home".to_string(), |(_, info)| format!("Playing {}", info.game_name));
-                        }
-                    }
-
-                    for (pid, info) in exited_sessions {
-                        let end_time = Utc::now();
-                        let start_time_parsed = DateTime::parse_from_rfc3339(&info.start_time)
-                            .map(|dt| dt.with_timezone(&Utc))
-                            .unwrap_or(Utc::now());
-                        let duration = end_time.signed_duration_since(start_time_parsed);
-                        let duration_minutes = duration.num_minutes();
-
-                        let record = SessionRecord {
-                            username: info.username.clone(),
-                            user_id: info.user_id,
-                            avatar_url: info.avatar_url.clone(),
-                            game_name: info.game_name.clone(),
-                            place_id: info.place_id.clone(),
-                            start_time: info.start_time.clone(),
-                            end_time: end_time.to_rfc3339(),
-                            duration_minutes,
-                        };
-
-                        append_session_record(record);
-
-                        append_event(EventEntry {
-                            timestamp: end_time.to_rfc3339(),
-                            kind: "killed".into(),
-                            user_id: Some(info.user_id),
-                            username: Some(info.username.clone()),
-                            avatar_url: Some(info.avatar_url.clone()),
-                            detail: format!(
-                                "Session for '{}' on '{}' ended after {} minutes (PID {})",
-                                info.username, info.game_name, duration_minutes, pid
-                            ),
-                        });
-
-                        let _ = app_handle.emit("session-status-changed", ());
-                        send_notification(
-                            &app_handle,
-                            "Session Ended",
-                            &format!("{} finished playing {} ({} min)", info.username, info.game_name, duration_minutes),
-                        );
-                    }
-                }
-            });
+            sessions::start_watchdog(app.handle().clone());
+            daily_backup::start();
 
             let app_handle_cookie = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let mut last_check: Option<std::time::Instant> = None;
                 loop {
-                    let settings_path = data_dir().join("settings.json");
-                    let (enabled, interval_mins) = if settings_path.exists() {
-                        if let Ok(content) = fs::read_to_string(&settings_path) {
-                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(clean_bom(&content)) {
-                                let enabled = val.get("CookieHealthMonitorEnabled").and_then(|v| v.as_bool()).unwrap_or(true);
-                                let mins = val.get("CookieHealthIntervalMinutes").and_then(|v| v.as_u64()).unwrap_or(60);
-                                (enabled, mins)
-                            } else {
-                                (true, 60)
-                            }
-                        } else {
-                            (true, 60)
-                        }
-                    } else {
-                        (true, 60)
-                    };
+                    let enabled = read_bool_setting("CookieHealthMonitorEnabled", true);
+                    let interval_mins = read_usize_setting("CookieHealthIntervalMinutes", 60).clamp(5, 10_080) as u64;
 
                     let should_check = enabled && match last_check {
                         None => true,
@@ -7773,6 +7248,9 @@ pub fn run() {
                                     avatar_url: Some(updated.avatar_url.clone()),
                                     detail: format!("Cookie for '{}' has expired (background health check)", updated.username),
                                 });
+                                alerts::send_notification(&app_handle_cookie, "Login expired", &format!("{} needs to log in again.", updated.username));
+                                alerts::play_alert();
+                                alerts::notify_webhook(format!("The login of **{}** has expired.", updated.username));
                             }
                         }
 
@@ -7793,7 +7271,6 @@ pub fn run() {
             get_generator_status,
             premium::premium_refund_check, premium::premium_refund_ack, premium::premium_activate, premium::premium_status, premium::premium_backup,
             premium::premium_backups, premium::premium_restore, premium::premium_restore_preferences, premium::premium_restart, premium::premium_deactivate,
-            greet,
             performance::get_performance, performance::save_performance, performance::performance_status,
             performance::performance_pc, performance::performance_window, performance::performance_previews,
             rbx_sort_now, rbx_sorted,
@@ -7801,12 +7278,14 @@ pub fn run() {
             add_account,
             add_accounts_bulk,
             remove_account,
+            undo_remove_accounts,
             toggle_favorite,
             validate_cookie,
             launch_account,
-            get_live_sessions,
-            kill_session,
-            kill_all_sessions,
+            sessions::get_live_sessions,
+            sessions::kill_session,
+            sessions::rejoin_session,
+            sessions::kill_all_sessions,
             fetch_thumbnails,
             fetch_place_thumbnails,
             get_event_log,
@@ -7847,7 +7326,9 @@ pub fn run() {
             vault::unlock_vault,
             vault::switch_to_default_encryption,
             vault::reset_vault,
-            send_discord_webhook,
+            alerts::test_discord_webhook,
+            daily_backup::list_daily_backups,
+            daily_backup::restore_daily_backup,
             backup::export_accounts,
             get_free_account_limit,
             backup::import_accounts,
@@ -7864,7 +7345,6 @@ pub fn run() {
             edit_account,
             bulk_apply_launch_preset,
             copy_account_password,
-            get_auth_ticket_command,
             bootstrapper_check_update,
             bootstrapper_get_status,
             bootstrapper_install,
@@ -7918,6 +7398,37 @@ mod tests {
     }
 
     #[test]
+    fn removed_accounts_come_back_in_their_place_and_only_once() {
+        let _dir = test_support::TempAppData::new();
+        let ids = || load_stored().iter().map(|a| a.user_id).collect::<Vec<_>>();
+        let list: Vec<_> = (9001..=9005).map(|id| test_support::account(id, "c")).collect();
+        write_stored_unlocked(&list).unwrap();
+        for id in [9002, 9003, 9005] { remove_account(id).unwrap(); }
+        assert_eq!(ids(), [9001, 9004]);
+
+        let undo = |ids: &[i64]| tauri::async_runtime::block_on(restore_removed_accounts(ids));
+        assert_eq!(undo(&[9002, 9003, 9005]), Ok(3));
+        assert_eq!(ids(), [9001, 9002, 9003, 9004, 9005]);
+        assert_eq!(decrypt_cookie(&load_stored()[1].encrypted_cookie).as_deref(), Ok("c"), "the login comes back too");
+        assert!(undo(&[9002]).is_err(), "a second undo has nothing left to restore");
+
+        // Added again by hand in the meantime: undo must not make a second copy.
+        remove_account(9004).unwrap();
+        let mut again = load_stored();
+        again.push(test_support::account(9004, "new"));
+        write_stored_unlocked(&again).unwrap();
+        assert_eq!(undo(&[9004]), Ok(0));
+        assert_eq!(ids().iter().filter(|&&id| id == 9004).count(), 1);
+    }
+
+    #[test]
+    fn only_a_refused_login_counts_as_expired() {
+        let status = |code| ticket_refused(reqwest::StatusCode::from_u16(code).unwrap());
+        assert_eq!(status(401), LOGIN_EXPIRED);
+        for code in [403, 429, 500, 503] { assert_ne!(status(code), LOGIN_EXPIRED); }
+    }
+
+    #[test]
     fn a_relaunched_account_returns_to_its_spot_and_main_is_left_alone() {
         let mut ranks = Vec::new();
         let first = [(30, Account(3)), (10, Account(1)), (20, Account(2))];
@@ -7926,6 +7437,55 @@ mod tests {
         // Account 3 comes back in a new window and takes the first spot again.
         assert_eq!(rbx_spot_order(&[(10, Account(1)), (20, Account(2)), (99, Account(3))], &mut ranks, None), [99, 10, 20]);
         assert_eq!(rbx_spot_order(&first, &mut ranks, Some(1)), [30, 20]);
+    }
+
+    #[test]
+    fn account_edits_never_replace_a_list_that_cannot_be_read() {
+        use super::*;
+        let _dir = test_support::TempAppData::new();
+        write_stored_unlocked(&[test_support::account(1, "one")]).unwrap();
+        write_stored_unlocked(&[test_support::account(1, "one"), test_support::account(2, "two")]).unwrap();
+        assert!(toggle_favorite(1).unwrap().is_favorite);
+        assert!(toggle_favorite(99).is_err());
+        set_account_group(1, Some(" Alts ".into())).unwrap();
+        assert_eq!(load_stored()[0].group.as_deref(), Some("Alts"));
+        set_account_group(1, None).unwrap();
+        assert_eq!(load_stored()[0].group, None);
+
+        fs::write(accounts_path(), "[{ \"user_id\": 1, ").unwrap();
+        assert!(toggle_favorite(1).is_err());
+        assert!(update_account_notes(1, "x".into()).is_err());
+        assert_eq!(fs::read_to_string(accounts_path()).unwrap(), "[{ \"user_id\": 1, ");
+        recover_damaged_accounts();
+        assert_eq!(load_stored().len(), 2, "the last good copy comes back");
+    }
+
+    #[test]
+    fn writes_at_the_same_time_leave_one_complete_file() {
+        let _dir = super::test_support::TempAppData::new();
+        let path = super::data_dir().join("busy.txt");
+        std::thread::scope(|s| {
+            for i in 0..8u8 {
+                let path = &path;
+                s.spawn(move || for _ in 0..10 { let _ = super::atomic_write(path, vec![b'a' + i; 5000]); });
+            }
+        });
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.len() == 5000 && bytes.iter().all(|b| *b == bytes[0]));
+        assert!(std::fs::read_dir(super::data_dir()).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")));
+    }
+
+    #[test]
+    fn cooldowns_hosts_and_package_checksums() {
+        use super::*;
+        let now = Utc::now();
+        let ago = |s| Some(now - chrono::Duration::seconds(s));
+        assert_eq!(cooldown_left(ago(10), 60, now), 50);
+        assert_eq!(cooldown_left(ago(61), 60, now), 0);
+        assert_eq!((cooldown_left(ago(1), -1, now), cooldown_left(ago(1), 0, now), cooldown_left(None, 60, now)), (0, 0, 0));
+        assert!(is_roblox_host("roblox.com") && is_roblox_host("www.roblox.com") && !is_roblox_host("evilroblox.com"));
+        assert!(verify_package("a.zip", "5D41402ABC4B2A76B9719D911017C592", b"hello").is_ok());
+        assert!(verify_package("a.zip", "5d41402abc4b2a76b9719d911017c592", b"hellp").is_err());
     }
 
     #[test]

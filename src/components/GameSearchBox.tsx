@@ -1,3 +1,4 @@
+import { useLanguage } from "../context/LanguageContext";
 import { FC, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { LoaderIcon, SearchIcon, XIcon } from "./Icons";
@@ -25,6 +26,7 @@ export const GameSearchBox: FC<{
   placeholder: string;
   width?: number;
 }> = ({ value, onChange, onPlaceId, onPickGame, onInvalid, placeholder, width = 280 }) => {
+  const { t } = useLanguage();
   const [results, setResults] = useState<GameSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
@@ -102,7 +104,7 @@ export const GameSearchBox: FC<{
         style={{ width: "100%", height: 32, fontSize: 11.5, padding: "0 28px 0 30px", borderRadius: 9 }}
       />
       {value && (
-        <button onClick={() => { onChange(""); setResults([]); }} aria-label="Clear"
+        <button onClick={() => { onChange(""); setResults([]); }} aria-label={t("acc_clear")}
           style={{ position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)", width: 20, height: 20, border: "none", background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}>
           <XIcon size={11} color="var(--t3)" />
         </button>
@@ -118,10 +120,10 @@ export const GameSearchBox: FC<{
           }}
         >
           {error ? (
-            <div style={{ padding: "12px 10px", fontSize: 11.5, color: "var(--red)" }}>Search failed: {error}</div>
+            <div style={{ padding: "12px 10px", fontSize: 11.5, color: "var(--red)" }}>{t("ui_search_failed").replace("{1}", String(error))}</div>
           ) : results.length === 0 ? (
             <div style={{ padding: "12px 10px", fontSize: 11.5, color: "var(--t3)" }}>
-              {loading ? "Searching…" : `No games found for "${query}"`}
+              {loading ? t("ui_searching") : t("ui_no_games_found_for").replace("{1}", String(query))}
             </div>
           ) : results.map((g, i) => (
             <div

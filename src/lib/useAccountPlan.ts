@@ -3,8 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type PlanId = "free" | "pro" | "business";
 
-/** Display text for an account count; `Infinity` is unlimited. */
-export const formatAccountCount = (n: number) => Number.isFinite(n) ? String(n) : "Unlimited";
+/** Text (or its translation key) for an account count; `Infinity` is unlimited. */
+export const formatAccountCount = (n: number) => Number.isFinite(n) ? String(n) : "ui_unlimited";
 
 /** Plan details shown in the app. The backend enforces the account limits. */
 export const PLANS: Record<PlanId, { name: string; accounts: number; cloud: boolean; price: string | null }> = {

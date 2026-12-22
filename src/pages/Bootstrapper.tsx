@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useBootstrapper } from "../context/BootstrapperContext";
 import { useLanguage } from "../context/LanguageContext";
 import { useConfirm } from "../components/ConfirmDialog";
-import { ToggleSwitch } from "./Settings";
+import { ToggleSwitch } from "../components/SettingControls";
 import type { RobloxInstall } from "../context/BootstrapperContext";
 import { FlagIcon, DownloadIcon, RefreshIcon, CheckIcon, XIcon } from "../components/Icons";
 
@@ -25,12 +25,12 @@ interface LaunchDiagnostics {
 }
 
 const LAUNCHER_OPTIONS = [
-  { id: "auto",      name: "Auto-detect",     subtitle: "Recommended", desc: "Tries Reiya, then official, then Windows default.", alwaysAvailable: true },
-  { id: "reiya",     name: "Reiya",           subtitle: "Built-in",    desc: "Runs Reiya's standalone Roblox build directly.", alwaysAvailable: false },
-  { id: "bloxstrap", name: "Bloxstrap",       subtitle: "Third-party", desc: "Runs Bloxstrap launcher directly if installed.", alwaysAvailable: false },
-  { id: "fishstrap", name: "Fishstrap",       subtitle: "Third-party", desc: "Runs Fishstrap launcher directly if installed.", alwaysAvailable: false },
-  { id: "official",  name: "Official Roblox", subtitle: "Vanilla",     desc: "Runs official vanilla Roblox client directly.", alwaysAvailable: false },
-  { id: "protocol",  name: "System Protocol", subtitle: "URL Handler", desc: "Launches roblox-player:// via default Windows handler.",accentColor: "#A3A3A3", alwaysAvailable: true },
+  { id: "auto",      name: "style_auto",     subtitle: "auto_detect_subtitle", desc: "auto_detect_desc", alwaysAvailable: true },
+  { id: "reiya",     name: "Reiya",           subtitle: "reiya_subtitle",    desc: "reiya_desc", alwaysAvailable: false },
+  { id: "bloxstrap", name: "Bloxstrap",       subtitle: "bloxstrap_subtitle", desc: "bloxstrap_desc", alwaysAvailable: false },
+  { id: "fishstrap", name: "Fishstrap",       subtitle: "bloxstrap_subtitle", desc: "fishstrap_desc", alwaysAvailable: false },
+  { id: "official",  name: "Official Roblox", subtitle: "official_roblox_subtitle",     desc: "official_roblox_desc", alwaysAvailable: false },
+  { id: "protocol",  name: "ui_windows_default", subtitle: "system_protocol_subtitle", desc: "system_protocol_desc",accentColor: "#A3A3A3", alwaysAvailable: true },
 ] as const;
 
 export default function Bootstrapper() {
@@ -63,10 +63,10 @@ export default function Bootstrapper() {
   const jumpTo = (id: string) => scrollRef.current?.querySelector(`#${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   const tabs = [
     { id: "bootstrapper" as const, label: t("bsp_tab_client"), Icon: DownloadIcon, sections: [
-      ["bsp-status", "Status"], ["bsp-launcher", t("bsp_card_launcher")], ["bsp-version", t("bsp_card_version")],
+      ["bsp-status", t("ui_status")], ["bsp-launcher", t("bsp_card_launcher")], ["bsp-version", t("bsp_card_version")],
       ["bsp-downloaded", t("bsp_card_downloaded")], ["bsp-found", t("bsp_card_found")], ["bsp-how", t("bsp_card_how")],
     ] },
-    { id: "fastflags" as const, label: "FastFlags", Icon: FlagIcon, sections: [["ff-presets", "Presets"], ["ff-flags", "Your flags"]] },
+    { id: "fastflags" as const, label: "FastFlags", Icon: FlagIcon, sections: [["ff-presets", t("ui_presets")], ["ff-flags", t("ui_your_flags")]] },
   ];
 
   return (
@@ -137,7 +137,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
     setRegistering(true); setRegError(""); setRegSuccess("");
     try {
       await invoke("bootstrapper_register_protocol");
-      setRegSuccess("roblox-player:// protocol registered to Reiya successfully!");
+      setRegSuccess(t("protocol_registered_success"));
     } catch (e) { setRegError(String(e)); } finally { setRegistering(false); }
   };
 
@@ -149,7 +149,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
     setManagingVersion(version); setManagerMessage("");
     try {
       await invoke("set_installed_roblox_version_label", { versionHash: version, label: value.trim() });
-      setManagerMessage(value.trim() ? "Version label saved." : "Version label removed.");
+      setManagerMessage(value.trim() ? t("ui_version_label_saved") : t("ui_version_label_saved"));
       setLabelEdit(null);
       await loadInstalledVersions();
     } catch (e) { setManagerMessage(String(e)); } finally { setManagingVersion(""); }
@@ -162,15 +162,15 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
 
   const handleDeleteVersion = async (version: string) => {
     if (!(await confirmDialog({
-      title: `Delete Roblox build ${version}?`,
-      message: "The downloaded files for this version will be removed from your computer.",
-      confirmLabel: "Delete",
+      title: t("ui_delete_roblox_build").replace("{1}", String(version)),
+      message: t("ui_the_downloaded_files_for_this_version"),
+      confirmLabel: t("ui_delete"),
       danger: true,
     }))) return;
     setManagingVersion(version); setManagerMessage("");
     try {
       await invoke("delete_installed_roblox_version", { versionHash: version });
-      setManagerMessage("Local version deleted.");
+      setManagerMessage(t("ui_local_version_deleted"));
       await loadInstalledVersions();
     } catch (e) { setManagerMessage(String(e)); } finally { setManagingVersion(""); }
   };
@@ -180,16 +180,16 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
     try {
       const report = await invoke<{ healthy: boolean; actions: string[]; missing: string[] }>("repair_installed_roblox_version", { versionHash: version });
       if (report.healthy) {
-        setManagerMessage(`Repair complete: ${report.actions.join(", ")}.`);
+        setManagerMessage(t("ui_repair_complete").replace("{1}", String(report.actions.join(", "))));
       } else {
-        setManagerMessage(`Missing ${report.missing.join(", ")}; downloading a clean copy now.`);
+        setManagerMessage(t("ui_missing_downloading_a_clean_copy_now").replace("{1}", String(report.missing.join(", "))));
         await startInstall(version, channel, true);
       }
       await loadInstalledVersions();
     } catch (e) { setManagerMessage(String(e)); } finally { setManagingVersion(""); }
   };
 
-  const formatBytes = (bytes: number) => bytes > 0 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : "Size unavailable";
+  const formatBytes = (bytes: number) => bytes > 0 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : t("ui_size_unavailable");
 
   const isInstalled = !!status?.exe_path;
   const needsUpdate = status?.needs_update ?? true;
@@ -200,7 +200,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
   const toneStyle: Record<string, React.CSSProperties> = { neutral: {}, green: { color: "var(--green)" }, red: { color: "var(--red)" } };
   const smallBtn = (tone: "neutral" | "green" | "red" = "neutral"): React.CSSProperties => ({ padding: "6px 11px", fontSize: 11, ...toneStyle[tone] });
   const customMissing = installMode === "custom" && !customVersionHash.trim();
-  const launcherName = LAUNCHER_OPTIONS.find(o => o.id === preferredLauncher)?.name ?? preferredLauncher;
+  const launcherName = t(LAUNCHER_OPTIONS.find(o => o.id === preferredLauncher)?.name ?? preferredLauncher);
 
   return (
     <>
@@ -258,7 +258,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
           <div className="setting-row">
             <div>
               <div className="row-title">{t("bsp_auto_update")}</div>
-              <div className="row-desc">{autoUpdate ? "Reiya checks for and installs Roblox updates automatically." : "Roblox updates are never installed automatically."}</div>
+              <div className="row-desc">{autoUpdate ? t("ui_updates_automatic") : t("ui_updates_manual")}</div>
             </div>
             <ToggleSwitch value={autoUpdate} onChange={updateAutoUpdate} />
           </div>
@@ -282,7 +282,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
           {LAUNCHER_OPTIONS.map(opt => {
             const isSelected = preferredLauncher === opt.id;
             const available = opt.alwaysAvailable || !!detectedInstalls?.installs.find(i => i.kind === opt.id)?.found;
-            return <LauncherRow key={opt.id} name={opt.name} subtitle={opt.subtitle} desc={opt.desc} isSelected={isSelected} available={available}
+            return <LauncherRow key={opt.id} name={t(opt.name)} subtitle={t(opt.subtitle)} desc={t(opt.desc)} isSelected={isSelected} available={available}
               onSelect={() => { if (available || isSelected) updateLauncherPreference(opt.id); }} />;
           })}
 
@@ -294,14 +294,14 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
               </div>
               <div className="row-desc">
                 {diagnosticsLoading ? t("checking") : `${t("bsp_uses")} ${diagnostics?.resolved_launcher || preferredLauncher}`}
-                {" · "}{diagnostics?.recommendation || "Checking launcher configuration…"}
+                {" · "}{diagnostics?.recommendation || t("ui_checking_launcher_configuration")}
               </div>
               {diagnostics?.executable_path && <div className="row-desc" title={diagnostics.executable_path} style={{ fontFamily: "monospace", fontSize: 10.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{diagnostics.executable_path}</div>}
             </div>
             <div className="row-actions">
               <button onClick={refreshDiagnostics} disabled={diagnosticsLoading} className="btn btn-ghost" style={smallBtn()}>{t("bsp_recheck")}</button>
               {diagnostics?.official_available && preferredLauncher !== "official" && (
-                <button onClick={async () => { await updateLauncherPreference("official"); await refreshDiagnostics(); }} className="btn btn-ghost" style={smallBtn()}>Use Official</button>
+                <button onClick={async () => { await updateLauncherPreference("official"); await refreshDiagnostics(); }} className="btn btn-ghost" style={smallBtn()}>{t("ui_use_official")}</button>
               )}
             </div>
           </div>
@@ -326,7 +326,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
           <div className="setting-row">
             <div className="row-desc" style={{ marginTop: 0 }}>{t("bsp_card_version_desc")}</div>
             <div className="segmented">
-              {([["latest", "Latest (recommended)"], ["custom", "A specific version"]] as const).map(([mode, label]) => (
+              {([["latest", t("ui_latest_recommended")], ["custom", t("ui_a_specific_version")]] as const).map(([mode, label]) => (
                 <button key={mode} className={installMode === mode ? "active" : undefined}
                   onClick={() => { setInstallMode(mode); if (mode === "latest") setCustomVersionHash(""); }}>
                   {label}
@@ -336,14 +336,14 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
           </div>
 
           <div className="setting-row">
-            <div className="row-title">Channel</div>
-            <input type="text" value={channel} onChange={e => setChannel(e.target.value)} placeholder="LIVE" aria-label="Channel" className="field" style={{ width: 160, fontFamily: "monospace" }} />
+            <div className="row-title">{t("channel")}</div>
+            <input type="text" value={channel} onChange={e => setChannel(e.target.value)} placeholder="LIVE" aria-label={t("channel")} className="field" style={{ width: 160, fontFamily: "monospace" }} />
           </div>
 
           <div className="setting-row">
             <div>
-              <div className="row-title">Version hash</div>
-              <div className="row-desc">{installMode === "latest" ? "Optional" : "Required"}</div>
+              <div className="row-title">{t("ui_version_hash")}</div>
+              <div className="row-desc">{installMode === "latest" ? t("ui_optional") : t("ui_required")}</div>
             </div>
             <div className="row-actions" style={{ flex: "0 1 460px" }}>
               <input
@@ -353,8 +353,8 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
                   setCustomVersionHash(e.target.value);
                   if (e.target.value.trim() && installMode !== "custom") setInstallMode("custom");
                 }}
-                placeholder={installMode === "latest" ? "Leave empty for the latest build" : "e.g. version-ce0bcd0fbd484804"}
-                aria-label="Version hash"
+                placeholder={installMode === "latest" ? t("ui_leave_empty_for_the_latest_build") : "e.g. version-ce0bcd0fbd484804"}
+                aria-label={t("ui_version_hash")}
                 className="field"
                 style={{ flex: 1, minWidth: 0, fontFamily: "monospace" }}
               />
@@ -363,11 +363,11 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
                 onChange={e => { if (e.target.value) { setCustomVersionHash(e.target.value); setInstallMode("custom"); } }}
                 className="field"
                 style={{ width: 130, flexShrink: 0 }}
-                title="Pick from deploy history or versions already on this PC"
+                title={t("ui_pick_from_deploy_history_or_versions")}
               >
-                <option value="">Quick pick…</option>
+                <option value="">{t("ui_quick_pick")}</option>
                 {status?.installed_version && (
-                  <option value={status.installed_version}>Installed: {status.installed_version.substring(0, 15)}…</option>
+                  <option value={status.installed_version}>{t("ui_installed").replace("{1}", String(status.installed_version.substring(0, 15)))}…</option>
                 )}
                 <optgroup label="Recent Roblox releases">
                   {deployVersions.map(v => (
@@ -376,7 +376,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
                     </option>
                   ))}
                 </optgroup>
-                <optgroup label="Downloaded on this PC">
+                <optgroup label={t("ui_downloaded_on_this_pc")}>
                   {installedVersions.map(v => <option key={v.version} value={v.version}>{v.version.substring(0, 15)}…</option>)}
                 </optgroup>
               </select>
@@ -386,17 +386,17 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
           <div className="setting-row">
             <div className="row-desc" style={{ marginTop: 0 }}>
               {installMode === "latest"
-                ? "Downloads the newest Roblox client for channel " + (channel || "LIVE") + ". Your current version stays selected."
+                ? t("ui_downloads_the_newest_roblox_from_channel").replace("{1}", String(channel || "LIVE"))
                 : customVersionHash
-                  ? `Downloads Roblox ${customVersionHash} for channel ${channel || "LIVE"} and keeps your current version selected.`
-                  : "Type or pick a version hash to download it."}
+                  ? t("ui_downloads_roblox_for_channel_and_keeps").replace("{1}", String(customVersionHash)).replace("{2}", String(channel || "LIVE"))
+                  : t("ui_type_or_pick_a_version_hash")}
               {preferredLauncher !== "reiya" && (
-                <div style={{ color: "var(--amber)", marginTop: 6 }}>Version and channel only apply when <b>Reiya (Built-in)</b> is your launcher. With "{launcherName}" selected, Reiya opens that app instead.</div>
+                <div style={{ color: "var(--amber)", marginTop: 6 }}>{t("ui_version_and_channel_only_apply_when").replace("{1}", String(launcherName))}</div>
               )}
             </div>
             <div className="row-actions">
               {customVersionHash && installedVersions.some(v => v.version === customVersionHash) && (
-                <button onClick={() => useInstalledVersion(customVersionHash)} className="btn btn-ghost" style={{ color: "var(--green)" }}>Switch instantly</button>
+                <button onClick={() => useInstalledVersion(customVersionHash)} className="btn btn-ghost" style={{ color: "var(--green)" }}>{t("ui_switch_instantly")}</button>
               )}
               <button
                 onClick={() => startInstall(installMode === "custom" ? customVersionHash : undefined, channel, installMode !== "custom" || !isInstalled)}
@@ -404,7 +404,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
                 className="btn btn-primary"
               >
                 <DownloadIcon size={12} />
-                {installing ? `Downloading ${progress?.percent ?? 0}%` : "Download"}
+                {installing ? t("ui_downloading").replace("{1}", String(progress?.percent ?? 0)) : t("step_download")}
               </button>
             </div>
           </div>
@@ -416,7 +416,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
           <h2>{t("bsp_card_downloaded")}</h2>
           <div className="settings-group">
             {managerMessage && <div className="setting-row row-desc" role="status">{managerMessage}</div>}
-            {loadingInstalledVersions && <div className="setting-row row-desc">Refreshing…</div>}
+            {loadingInstalledVersions && <div className="setting-row row-desc">{t("scanning")}</div>}
             {installedVersions.map(v => (
               <div key={v.version} className="setting-row">
                 <div style={{ minWidth: 0, flex: 1 }}>
@@ -427,12 +427,12 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
                         value={labelEdit.value}
                         onChange={e => setLabelEdit({ version: v.version, value: e.target.value })}
                         onKeyDown={e => { if (e.key === "Enter") void saveVersionLabel(); if (e.key === "Escape") setLabelEdit(null); }}
-                        placeholder="Label, e.g. Stable build (leave empty to remove)"
+                        placeholder={t("ui_label_e_g_stable_build_leave")}
                         className="field"
                         style={{ flex: 1, minWidth: 0 }}
                       />
-                      <button onClick={() => void saveVersionLabel()} disabled={managingVersion === v.version} className="btn btn-primary" style={smallBtn()}>Save</button>
-                      <button onClick={() => setLabelEdit(null)} className="btn btn-ghost" style={smallBtn()}>Cancel</button>
+                      <button onClick={() => void saveVersionLabel()} disabled={managingVersion === v.version} className="btn btn-primary" style={smallBtn()}>{t("save")}</button>
+                      <button onClick={() => setLabelEdit(null)} className="btn btn-ghost" style={smallBtn()}>{t("cancel")}</button>
                     </div>
                   ) : (
                     <>
@@ -441,7 +441,7 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
                         <span style={{ fontFamily: "monospace", color: v.label ? "var(--t3)" : undefined, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{v.version}</span>
                       </div>
                       <div className="row-desc">
-                        {formatBytes(v.size_bytes)}{v.installed_at ? ` · Downloaded ${new Date(v.installed_at).toLocaleString()}` : ""}
+                        {formatBytes(v.size_bytes)}{v.installed_at ? ` · ${t("ui_downloaded").replace("{1}", String(new Date(v.installed_at).toLocaleString()))}` : ""}
                       </div>
                     </>
                   )}
@@ -449,14 +449,14 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
                 {labelEdit?.version !== v.version && (
                   <div className="row-actions" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
                     {v.is_current ? (
-                      <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 800, color: "var(--green)", padding: "0 4px" }}><CheckIcon size={11} /> In use</span>
+                      <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, fontWeight: 800, color: "var(--green)", padding: "0 4px" }}><CheckIcon size={11} /> {t("ui_in_use")}</span>
                     ) : (
-                      <button disabled={managingVersion === v.version} onClick={() => useInstalledVersion(v.version)} className="btn btn-ghost" style={smallBtn("green")}>Use</button>
+                      <button disabled={managingVersion === v.version} onClick={() => useInstalledVersion(v.version)} className="btn btn-ghost" style={smallBtn("green")}>{t("ui_use_2")}</button>
                     )}
-                    <button disabled={managingVersion === v.version} onClick={() => handleRepairVersion(v.version)} title="Check the files and fix anything missing" className="btn btn-ghost" style={smallBtn()}>Repair</button>
-                    <button onClick={() => handleOpenVersion(v.version)} title="Open this version's folder" className="btn btn-ghost" style={smallBtn()}>Folder</button>
-                    <button disabled={managingVersion === v.version} onClick={() => setLabelEdit({ version: v.version, value: v.label || "" })} title="Give this version a name" className="btn btn-ghost" style={smallBtn()}>Label</button>
-                    {!v.is_current && <button disabled={managingVersion === v.version} onClick={() => handleDeleteVersion(v.version)} className="btn btn-ghost" style={smallBtn("red")}>Delete</button>}
+                    <button disabled={managingVersion === v.version} onClick={() => handleRepairVersion(v.version)} title={t("ui_check_the_files_and_fix_anything")} className="btn btn-ghost" style={smallBtn()}>{t("ui_repair")}</button>
+                    <button onClick={() => handleOpenVersion(v.version)} title={t("ui_open_this_versions_folder")} className="btn btn-ghost" style={smallBtn()}>{t("ui_folder")}</button>
+                    <button disabled={managingVersion === v.version} onClick={() => setLabelEdit({ version: v.version, value: v.label || "" })} title={t("ui_give_this_version_a_name")} className="btn btn-ghost" style={smallBtn()}>{t("ui_label")}</button>
+                    {!v.is_current && <button disabled={managingVersion === v.version} onClick={() => handleDeleteVersion(v.version)} className="btn btn-ghost" style={smallBtn("red")}>{t("ui_delete")}</button>}
                   </div>
                 )}
               </div>
@@ -471,11 +471,11 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
           <div className="setting-row">
             <div className="row-desc" style={{ marginTop: 0 }}>{t("bsp_card_found_desc")}</div>
             <button onClick={scanInstalls} disabled={detecting} className="btn btn-ghost" style={{ flexShrink: 0 }}>
-              <RefreshIcon size={11} />{detecting ? "Scanning…" : "Scan again"}
+              <RefreshIcon size={11} />{detecting ? t("scanning") : t("ui_scan_again")}
             </button>
           </div>
           {!detectedInstalls
-            ? <div className="setting-row row-desc">Scanning…</div>
+            ? <div className="setting-row row-desc">{t("scanning")}</div>
             : detectedInstalls.installs.map(i => <InstallRow key={i.kind} install={i} />)}
         </div>
       </section>
@@ -483,10 +483,10 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
       <section id="bsp-how">
         <h2>{t("bsp_card_how")}</h2>
         {[
-          ["Check",    "Reiya checks if Roblox has a newer version than the one you have."],
-          ["Download", "Only the files that changed are downloaded, so updates are quick."],
-          ["Install",  "The new files are unpacked into the right folders automatically."],
-          ["Connect",  "Reiya can register as your Roblox launcher, so Play buttons in your browser open through it."],
+          [t("step_check"),    t("ui_checks_for_newer")],
+          [t("step_download"), t("ui_only_the_files_that_changed_are")],
+          [t("step_install"),  t("ui_the_new_files_are_unpacked_into")],
+          [t("step_connect"),  t("ui_registers_as_launcher")],
         ].map(([a, d], i) => (
           <div key={a} className="row-desc" style={{ marginTop: 6 }}><b style={{ color: "var(--t1)" }}>{i + 1}. {a}</b> — {d}</div>
         ))}
@@ -498,33 +498,36 @@ function BootstrapperTab({ flagsCount, onSwitchTab }: { flagsCount: number; onSw
 function LauncherRow({ name, subtitle, desc, isSelected, available, onSelect }: {
   name: string; subtitle: string; desc: string; isSelected: boolean; available: boolean; onSelect: () => void;
 }) {
+  const { t } = useLanguage();
   const selectable = available || isSelected;
   return (
     <button type="button" role="radio" aria-checked={isSelected} disabled={!selectable} onClick={onSelect} className="setting-row row-button"
-      title={available ? desc : `${name} isn't installed on this PC, so it can't be used.`}>
+      title={available ? desc : t("ui_isnt_installed_on_this_pc_so").replace("{1}", String(name))}>
       <span className={`row-radio${isSelected ? " on" : ""}`} />
       <span style={{ flex: 1, minWidth: 0 }}>
         <span className="row-title" style={{ display: "block" }}>{name} <span style={{ color: "var(--t3)", fontWeight: 600, fontSize: 11 }}>· {subtitle}</span></span>
         <span className="row-desc" style={{ display: "block" }}>{desc}</span>
       </span>
-      <span style={{ fontSize: 11, fontWeight: 700, color: available ? "var(--green)" : "var(--t3)" }}>{available ? "Ready" : "Not installed"}</span>
+      <span style={{ fontSize: 11, fontWeight: 700, color: available ? "var(--green)" : "var(--t3)" }}>{available ? t("acc_status_ready") : t("not_installed")}</span>
     </button>
   );
 }
 
 function InstallRow({ install }: { install: RobloxInstall }) {
+  const { t } = useLanguage();
   return (
     <div className="setting-row" style={{ opacity: install.found ? 1 : 0.45 }}>
       <div style={{ minWidth: 0 }}>
-        <div className="row-title">{install.name}{install.is_protocol_handler && <span style={{ color: "var(--t3)", fontWeight: 600, fontSize: 11 }}> · Active</span>}</div>
+        <div className="row-title">{install.name}{install.is_protocol_handler && <span style={{ color: "var(--t3)", fontWeight: 600, fontSize: 11 }}> {t("active")}</span>}</div>
         {install.version && <div className="row-desc" style={{ fontFamily: "monospace" }}>{install.version}</div>}
       </div>
-      <span style={{ fontSize: 11, fontWeight: 700, color: install.found ? "var(--green)" : "var(--t3)" }}>{install.found ? "Found" : "Missing"}</span>
+      <span style={{ fontSize: 11, fontWeight: 700, color: install.found ? "var(--green)" : "var(--t3)" }}>{install.found ? t("found") : t("missing")}</span>
     </div>
   );
 }
 
 function FastFlagsTab({ flagsCount, onFlagsChanged, onDirtyChange }: { flagsCount: number; onFlagsChanged: () => void; onDirtyChange: (dirty: boolean) => void }) {
+  const { t } = useLanguage();
   const confirmDialog = useConfirm();
   const [flags, setFlags] = useState<Record<string, any>>({});
   // What's saved on disk, to detect unsaved edits
@@ -539,7 +542,7 @@ function FastFlagsTab({ flagsCount, onFlagsChanged, onDirtyChange }: { flagsCoun
   const [error, setError] = useState("");
   const [newKey, setNewKey] = useState("");
   const [newVal, setNewVal] = useState("");
-  const [activeCategory, setActiveCategory] = useState("All");
+  const [activeCategory, setActiveCategory] = useState(t("all"));
 
   useEffect(() => {
     invoke<Record<string, any>>("get_fastflags").then(f => { setFlags(f); setSavedSnapshot(JSON.stringify(f)); }).catch(() => {});
@@ -587,7 +590,7 @@ function FastFlagsTab({ flagsCount, onFlagsChanged, onDirtyChange }: { flagsCoun
   };
 
   const filteredFlags = Object.entries(flags).filter(([k]) => k.toLowerCase().includes(search.toLowerCase()));
-  const categories = ["All", ...Array.from(new Set(presets.map(p => p.category)))];
+  const categories = [t("all"), ...Array.from(new Set(presets.map(p => p.category)))];
   const filteredPresets = presets.filter(p => activeCategory === "All" || p.category === activeCategory);
 
   const exportFlags = () => {
@@ -601,7 +604,7 @@ function FastFlagsTab({ flagsCount, onFlagsChanged, onDirtyChange }: { flagsCoun
     input.onchange = e => {
       const file = (e.target as HTMLInputElement).files?.[0]; if (!file) return;
       const r = new FileReader();
-      r.onload = ev => { try { setFlags(prev => ({ ...prev, ...JSON.parse(ev.target?.result as string) })); } catch { setError("Failed to parse JSON."); } };
+      r.onload = ev => { try { setFlags(prev => ({ ...prev, ...JSON.parse(ev.target?.result as string) })); } catch { setError(t("ui_failed_to_parse_json")); } };
       r.readAsText(file);
     };
     input.click();
@@ -612,20 +615,20 @@ function FastFlagsTab({ flagsCount, onFlagsChanged, onDirtyChange }: { flagsCoun
       <div className="settings-head">
         <div>
           <h1>FastFlags</h1>
-          <p>Roblox only accepts its approved flags and ignores the rest. Set your frame rate on the Performance page · {flagsCount} active</p>
+          <p>{t("ui_roblox_only_accepts_its_approved_flags")} · {t("ui_active").replace("{1}", String(flagsCount))}</p>
         </div>
         <div className="row-actions">
-          <button onClick={importFlags} title="Add flags from a ClientAppSettings.json file" className="btn btn-ghost">Import</button>
-          <button onClick={exportFlags} title="Save these flags as ClientAppSettings.json" className="btn btn-ghost">Export</button>
-          <button onClick={async () => { if (await confirmDialog({ title: "Clear all FastFlags?", message: "Every FastFlag in the list will be removed. Nothing is saved until you press Save.", confirmLabel: "Clear all", danger: true })) setFlags({}); }} className="btn btn-ghost" style={{ color: "var(--red)" }}>
-            Clear All
+          <button onClick={importFlags} title={t("ui_add_flags_from_a_clientappsettings_json")} className="btn btn-ghost">{t("import")}</button>
+          <button onClick={exportFlags} title={t("ui_save_these_flags_as_clientappsettings_json")} className="btn btn-ghost">{t("export")}</button>
+          <button onClick={async () => { if (await confirmDialog({ title: t("clear_all_confirm"), message: t("ui_every_fastflag_in_the_list_will"), confirmLabel: t("clear_all"), danger: true })) setFlags({}); }} className="btn btn-ghost" style={{ color: "var(--red)" }}>
+            {t("clear_all")}
           </button>
         </div>
       </div>
 
       <section id="ff-presets">
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10, flexWrap: "wrap" }}>
-          <h2 style={{ margin: 0 }}>Presets</h2>
+          <h2 style={{ margin: 0 }}>{t("ui_presets")}</h2>
           <div className="segmented">
             {categories.map(cat => (
               <button key={cat} onClick={() => setActiveCategory(cat)} className={activeCategory === cat ? "active" : undefined}>{cat}</button>
@@ -639,10 +642,10 @@ function FastFlagsTab({ flagsCount, onFlagsChanged, onDirtyChange }: { flagsCoun
               <div key={preset.id} className="settings-group" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
                 <div className="row-title">{preset.name}</div>
                 <div className="row-desc" style={{ marginTop: 0, flex: 1 }}>{preset.description}</div>
-                <div style={{ fontSize: 11, color: "var(--t3)" }}>{preset.category} · {Object.keys(preset.flags).length} flags</div>
+                <div style={{ fontSize: 11, color: "var(--t3)" }}>{preset.category} · {t("ui_flags").replace("{1}", String(Object.keys(preset.flags).length))}</div>
                 {applied
                   ? <AppliedPresetButton onRemove={() => removePreset(preset)} />
-                  : <button onClick={() => applyPreset(preset)} className="btn btn-ghost">Apply</button>}
+                  : <button onClick={() => applyPreset(preset)} className="btn btn-ghost">{t("apply")}</button>}
               </div>
             );
           })}
@@ -650,20 +653,20 @@ function FastFlagsTab({ flagsCount, onFlagsChanged, onDirtyChange }: { flagsCoun
       </section>
 
       <section id="ff-flags">
-        <h2>Your flags</h2>
+        <h2>{t("ui_your_flags")}</h2>
         <div className="settings-group">
           <div className="setting-row">
-            <input type="text" placeholder="Search flag name…" value={search} onChange={e => setSearch(e.target.value)} className="field" />
+            <input type="text" placeholder={t("search_flag")} value={search} onChange={e => setSearch(e.target.value)} className="field" />
             <span className="row-desc" style={{ marginTop: 0, flexShrink: 0 }}>{filteredFlags.length} / {Object.keys(flags).length}</span>
           </div>
           <div className="setting-row">
-            <input type="text" placeholder="FFlag name…" value={newKey} onChange={e => setNewKey(e.target.value)} onKeyDown={e => e.key === "Enter" && addFlag()} className="field" style={{ flex: 2 }} />
-            <input type="text" placeholder="Value" value={newVal} onChange={e => setNewVal(e.target.value)} onKeyDown={e => e.key === "Enter" && addFlag()} className="field" style={{ flex: 1 }} />
-            <button onClick={addFlag} className="btn btn-primary">Add</button>
+            <input type="text" placeholder={t("fflag_name_placeholder")} value={newKey} onChange={e => setNewKey(e.target.value)} onKeyDown={e => e.key === "Enter" && addFlag()} className="field" style={{ flex: 2 }} />
+            <input type="text" placeholder={t("value_placeholder")} value={newVal} onChange={e => setNewVal(e.target.value)} onKeyDown={e => e.key === "Enter" && addFlag()} className="field" style={{ flex: 1 }} />
+            <button onClick={addFlag} className="btn btn-primary">{t("add")}</button>
           </div>
           {filteredFlags.length === 0
             ? <div className="setting-row row-desc" style={{ justifyContent: "center" }}>
-                {Object.keys(flags).length === 0 ? "No flags configured. Apply a preset or add one above." : "No flags match your search."}
+                {Object.keys(flags).length === 0 ? t("no_flags_configured") : t("no_flags_matched")}
               </div>
             : filteredFlags.map(([k, v]) => <FlagRow key={k} flagKey={k} value={v} onChange={raw => updateFlagValue(k, raw)} onRemove={() => removeFlag(k)} />)}
         </div>
@@ -673,11 +676,11 @@ function FastFlagsTab({ flagsCount, onFlagsChanged, onDirtyChange }: { flagsCoun
       <div className="save-bar">
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           {saveSuccess && <span style={{ color: "var(--green)", fontSize: 11.5, fontWeight: 700, display: "flex", alignItems: "center", gap: 6 }}><CheckIcon size={12} color="var(--green)" /> FastFlags saved and applied.</span>}
-          {!saveSuccess && dirty && <span style={{ color: "var(--amber)", fontSize: 11.5, fontWeight: 700 }}>Unsaved changes — press Save to apply them</span>}
-          {dirty && <button onClick={() => setFlags(JSON.parse(savedSnapshot))} className="btn btn-ghost">Undo changes</button>}
+          {!saveSuccess && dirty && <span style={{ color: "var(--amber)", fontSize: 11.5, fontWeight: 700 }}>{t("ui_unsaved_changes_press_save_to_apply")}</span>}
+          {dirty && <button onClick={() => setFlags(JSON.parse(savedSnapshot))} className="btn btn-ghost">{t("ui_undo_changes")}</button>}
           {error && <span style={{ color: "var(--red)", fontSize: 12 }}>{error}</span>}
         </div>
-        <button onClick={handleSave} disabled={saving || !dirty} className="btn btn-primary">{saving ? "Saving…" : "Save FastFlags"}</button>
+        <button onClick={handleSave} disabled={saving || !dirty} className="btn btn-primary">{saving ? t("saving") : t("save_fastflags")}</button>
       </div>
     </>
   );
@@ -685,13 +688,14 @@ function FastFlagsTab({ flagsCount, onFlagsChanged, onDirtyChange }: { flagsCoun
 
 /** "✓ Applied" button that turns into "✕ Remove" on hover. */
 function AppliedPresetButton({ onRemove }: { onRemove: () => void }) {
+  const { t } = useLanguage();
   const [hov, setHov] = useState(false);
   return (
     <button
       onClick={onRemove}
       onMouseEnter={() => setHov(true)}
       onMouseLeave={() => setHov(false)}
-      title="Remove this preset's flags"
+      title={t("ui_remove_this_presets_flags")}
       style={{
         width: "100%", padding: "8px 0", borderRadius: "var(--r-sm)", fontSize: 12, fontWeight: 600, cursor: "pointer", transition: "all .12s",
         display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
@@ -700,19 +704,20 @@ function AppliedPresetButton({ onRemove }: { onRemove: () => void }) {
         color: hov ? "var(--red)" : "var(--green)",
       }}
     >
-      {hov ? <><XIcon size={10} color="var(--red)" /> Remove</> : <><CheckIcon size={10} color="var(--green)" /> Applied</>}
+      {hov ? <><XIcon size={10} color="var(--red)" /> {t("remove")}</> : <><CheckIcon size={10} color="var(--green)" /> {t("ui_applied")}</>}
     </button>
   );
 }
 
 function FlagRow({ flagKey, value, onChange, onRemove }: { flagKey: string; value: any; onChange: (v: string) => void; onRemove: () => void }) {
+  const { t } = useLanguage();
   return (
     <div className="setting-row">
       <div className="row-title" style={{ flex: 2, minWidth: 0, fontSize: 11.5, fontFamily: "monospace", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{flagKey}</div>
       {typeof value === "boolean"
         ? <ToggleSwitch value={value} onChange={v => onChange(v ? "true" : "false")} />
         : <input type="text" value={String(value)} onChange={e => onChange(e.target.value)} aria-label={flagKey} className="field" style={{ flex: 1, fontFamily: "monospace" }} />}
-      <button onClick={onRemove} aria-label={`Remove ${flagKey}`} className="topbar-icon"><XIcon size={11} /></button>
+      <button onClick={onRemove} aria-label={t("ui_remove").replace("{1}", String(flagKey))} className="topbar-icon"><XIcon size={11} /></button>
     </div>
   );
 }

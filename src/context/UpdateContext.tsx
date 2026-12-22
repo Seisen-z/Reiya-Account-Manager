@@ -111,8 +111,13 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
       setChecking(false);
     })();
 
-    const first = setTimeout(() => { void check(); }, FIRST_CHECK_MS);
-    const timer = setInterval(() => { void check(); }, CHECK_EVERY_MS);
+    // "Check for updates" switched off only stops these; checking by hand still works.
+    const automatic = async () => {
+      const settings = await invoke<any>("get_settings").catch(() => null);
+      if (settings?.CheckForUpdates !== false) await check();
+    };
+    const first = setTimeout(() => { void automatic(); }, FIRST_CHECK_MS);
+    const timer = setInterval(() => { void automatic(); }, CHECK_EVERY_MS);
     return () => { clearTimeout(first); clearInterval(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

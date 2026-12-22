@@ -48,7 +48,6 @@ export const AccountConfigSidebarModal: FC<{
   const [defaultPlaceId, setDefaultPlaceId] = useState("");
   const [defaultGameName, setDefaultGameName] = useState("");
   const [favoriteGames, setFavoriteGames] = useState("");
-  const [safeLaunch, setSafeLaunch] = useState(false);
   const [autoRejoin, setAutoRejoin] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [launchPresetName, setLaunchPresetName] = useState("");
@@ -84,9 +83,8 @@ export const AccountConfigSidebarModal: FC<{
       setDefaultPlaceId(account.default_place_id || "");
       setDefaultGameName(account.default_game_name || "");
       setFavoriteGames(localStorage.getItem("reiya_fav_games_" + account.user_id) || "");
-      setSafeLaunch(!!account.safe_launch_enabled);
       setAutoRejoin(!!account.auto_rejoin_enabled);
-      setCooldown(account.launch_cooldown_seconds ?? 0);
+      setCooldown(Math.max(0, account.launch_cooldown_seconds ?? 0));
       setLaunchPresetName(account.launch_preset_name || "");
       setDefaultPrivateServer(account.default_private_server || "");
       setLauncherPreference(account.launcher_preference || "");
@@ -121,7 +119,6 @@ export const AccountConfigSidebarModal: FC<{
         defaultPrivateServer: defaultPrivateServer.trim(),
         launcherPreference,
         launchDelaySeconds,
-        safeLaunchEnabled: safeLaunch,
         autoRejoinEnabled: autoRejoin,
         launchCooldownSeconds: cooldown,
       });
@@ -134,7 +131,7 @@ export const AccountConfigSidebarModal: FC<{
         await invoke("toggle_favorite", { userId: account.user_id });
       }
 
-      toast.success("Account settings updated successfully");
+      toast.success(t("ui_account_settings_updated_successfully"));
       onRefresh();
     } catch (e) {
       setErrorMsg(String(e));
@@ -154,7 +151,7 @@ export const AccountConfigSidebarModal: FC<{
       setCookieValue(ck);
       setShowCookie(true);
     } catch (e) {
-      toast.error("Failed to decrypt cookie: " + e);
+      toast.error(t("ui_failed_to_decrypt_cookie").replace("{1}", String(e)));
     } finally {
       setCookieLoading(false);
     }
@@ -166,20 +163,20 @@ export const AccountConfigSidebarModal: FC<{
       await navigator.clipboard.writeText(ck);
       toast.success(t("cookie_copied"));
     } catch (e) {
-      toast.error("Failed to copy cookie: " + e);
+      toast.error(t("ui_failed_to_copy_cookie").replace("{1}", String(e)));
     }
   };
 
   const handleCopySavedPassword = async () => {
     if (!account.has_password) {
-      toast.error("No password is saved for this account.");
+      toast.error(t("ui_no_password_is_saved_for_this"));
       return;
     }
     try {
       await invoke("copy_account_password", { userId: account.user_id });
-      toast.success("Password copied. The clipboard clears in 30 seconds.");
+      toast.success(t("ui_password_copied_the_clipboard_clears_in"));
     } catch (e) {
-      toast.error("Failed to copy password: " + e);
+      toast.error(t("ui_failed_to_copy_password").replace("{1}", String(e)));
     }
   };
 
@@ -197,14 +194,13 @@ export const AccountConfigSidebarModal: FC<{
         LauncherPreference: launcherPreference,
         LaunchDelaySeconds: launchDelaySeconds,
         IsFavorite: isFavorite,
-        SafeLaunchEnabled: safeLaunch,
         AutoRejoinEnabled: autoRejoin,
         LaunchCooldownSeconds: cooldown,
       };
       await navigator.clipboard.writeText(JSON.stringify(cfg, null, 2));
       toast.success(t("config_copied"));
     } catch (e) {
-      toast.error("Export failed: " + e);
+      toast.error(t("ui_export_failed").replace("{1}", String(e)));
     }
   };
 
@@ -223,12 +219,11 @@ export const AccountConfigSidebarModal: FC<{
       if (parsed.DefaultPrivateServer) setDefaultPrivateServer(parsed.DefaultPrivateServer);
       if (parsed.LauncherPreference !== undefined) setLauncherPreference(String(parsed.LauncherPreference));
       if (parsed.LaunchDelaySeconds !== undefined) setLaunchDelaySeconds(Number(parsed.LaunchDelaySeconds));
-      if (parsed.SafeLaunchEnabled !== undefined) setSafeLaunch(Boolean(parsed.SafeLaunchEnabled));
       if (parsed.AutoRejoinEnabled !== undefined) setAutoRejoin(Boolean(parsed.AutoRejoinEnabled));
       if (parsed.LaunchCooldownSeconds !== undefined) setCooldown(Number(parsed.LaunchCooldownSeconds));
       toast.success(t("config_imported"));
     } catch (e) {
-      toast.error("Import failed: " + e);
+      toast.error(t("ui_import_failed").replace("{1}", String(e)));
     }
   };
 
@@ -300,10 +295,10 @@ export const AccountConfigSidebarModal: FC<{
 
   const addedDateStr = (account as any).added_at
     ? new Date((account as any).added_at).toLocaleDateString()
-    : "Saved";
+    : t("ui_saved");
 
   return (
-    <HomeModal title={`Account Settings — @${account.username}`} onClose={onClose} wide>
+    <HomeModal title={t("ui_account_settings").replace("{1}", String(account.username))} onClose={onClose} wide>
       <div style={{ display: "flex", height: 480, margin: "-12px -16px", borderRadius: 14, overflow: "hidden", background: "var(--g02)" }}>
         {/* LEFT SIDEBAR TABS */}
         <div style={{ width: 190, borderRight: "1px solid var(--g06)", background: "var(--panel-bg)", padding: "14px 10px", display: "flex", flexDirection: "column", gap: 4, flexShrink: 0 }}>
@@ -322,11 +317,11 @@ export const AccountConfigSidebarModal: FC<{
 
           {/* Navigation Tabs */}
           {[
-            { id: "general", label: "General & Profile", icon: "👤" },
-            { id: "games", label: "Games & Launch", icon: "🎮" },
-            { id: "notes", label: "Notes & Tags", icon: "📝" },
-            { id: "utilities", label: "Account Utilities", icon: "⚙️" },
-            { id: "security", label: "Security & Cookie", icon: "🔒" },
+            { id: "general", label: t("ui_general_profile"), icon: "👤" },
+            { id: "games", label: t("ui_games_launch"), icon: "🎮" },
+            { id: "notes", label: t("ui_notes_tags"), icon: "📝" },
+            { id: "utilities", label: t("account_utilities_menu"), icon: "⚙️" },
+            { id: "security", label: t("ui_security_cookie"), icon: "🔒" },
           ].map(tab => (
             <button
               key={tab.id}
@@ -337,7 +332,7 @@ export const AccountConfigSidebarModal: FC<{
                 background: activeTab === tab.id ? "var(--g06)" : "transparent",
                 color: activeTab === tab.id ? "#FFFFFF" : "var(--t3)",
                 fontSize: 11, fontWeight: activeTab === tab.id ? 800 : 600,
-                cursor: "pointer", textAlign: "left", transition: "all .12s",
+                cursor: "pointer", textAlign: "start", transition: "all .12s",
               }}
             >
               <span style={{ fontSize: 13 }}>{tab.icon}</span>
@@ -360,7 +355,7 @@ export const AccountConfigSidebarModal: FC<{
                   fontSize: 10.5, fontWeight: 800, cursor: "pointer", transition: "all .12s",
                 }}
               >
-                <span>🗑️</span> Remove Account
+                <span>🗑️</span> {t("remove_account_menu")}
               </button>
             </div>
           )}
@@ -373,7 +368,7 @@ export const AccountConfigSidebarModal: FC<{
           {/* TAB 1: GENERAL & PROFILE */}
           {activeTab === "general" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <span style={{ fontSize: 12, fontWeight: 900, color: "var(--t1)", letterSpacing: "-0.2px" }}>GENERAL PROFILE SETTINGS</span>
+              <span style={{ fontSize: 12, fontWeight: 900, color: "var(--t1)", letterSpacing: "-0.2px" }}>{t("ui_general_profile")}</span>
 
               <div>
                 <FieldLabel>{t("display_name_label")}</FieldLabel>
@@ -388,12 +383,12 @@ export const AccountConfigSidebarModal: FC<{
               </div>
 
               <div>
-                <FieldLabel>Group / Category</FieldLabel>
+                <FieldLabel>{t("ui_group_category")}</FieldLabel>
                 <input
                   className="field glass-input"
                   value={group}
                   onChange={e => setGroup(e.target.value)}
-                  placeholder="e.g. Main, Farming, Alts..."
+                  placeholder={t("ui_e_g_main_farming_alts")}
                   style={{ width: "100%", height: 34, fontSize: 11.5, outline: "none" }}
                   disabled={saving}
                 />
@@ -405,17 +400,17 @@ export const AccountConfigSidebarModal: FC<{
                   <span style={{ fontFamily: "monospace", fontWeight: 700 }}>{account.user_id}</span>
                 </div>
                 <div style={{ fontSize: 11, display: "flex", justifyContent: "space-between", color: "var(--t2)" }}>
-                  <span style={{ color: "var(--t3)" }}>Added Date:</span>
+                  <span style={{ color: "var(--t3)" }}>{t("ui_added_date")}</span>
                   <span>{addedDateStr}</span>
                 </div>
                 <div style={{ fontSize: 11, display: "flex", justifyContent: "space-between", color: "var(--t2)" }}>
-                  <span style={{ color: "var(--t3)" }}>Cookie Health:</span>
+                  <span style={{ color: "var(--t3)" }}>{t("ui_cookie_health")}</span>
                   <span style={{ color: statusColor, fontWeight: 800 }}>{account.cookie_status}</span>
                 </div>
               </div>
 
               <div style={{ display: "flex", gap: 16, marginTop: 4 }}>
-                <Toggle label="Favorite / Pin" value={isFavorite} onChange={setIsFavorite} />
+                <Toggle label={t("ui_favorite_pin")} value={isFavorite} onChange={setIsFavorite} />
               </div>
             </div>
           )}
@@ -423,7 +418,7 @@ export const AccountConfigSidebarModal: FC<{
           {/* TAB 2: GAMES & LAUNCH */}
           {activeTab === "games" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <span style={{ fontSize: 12, fontWeight: 900, color: "var(--accent)", letterSpacing: "-0.2px" }}>GAME LAUNCH CONFIGURATION</span>
+              <span style={{ fontSize: 12, fontWeight: 900, color: "var(--accent)", letterSpacing: "-0.2px" }}>{t("ui_games_launch")}</span>
 
               <div>
                 <FieldLabel>{t("default_place_id_label")}</FieldLabel>
@@ -438,48 +433,48 @@ export const AccountConfigSidebarModal: FC<{
               </div>
 
               <div>
-                <FieldLabel>Default Game Name</FieldLabel>
+                <FieldLabel>{t("ui_default_game_name")}</FieldLabel>
                 <input
                   className="field glass-input"
                   value={defaultGameName}
                   onChange={e => setDefaultGameName(e.target.value)}
-                  placeholder="e.g. Anime Expedition, The Forge..."
+                  placeholder={t("ui_e_g_anime_expedition_the_forge")}
                   style={{ width: "100%", height: 34, fontSize: 11.5, outline: "none" }}
                   disabled={saving}
                 />
               </div>
 
               <div style={{ padding: "11px 13px", background: "color-mix(in srgb, var(--accent) 6%, transparent)", borderRadius: 10, border: "1px solid color-mix(in srgb, var(--accent) 20%, transparent)", display: "flex", flexDirection: "column", gap: 9 }}>
-                <span style={{ fontSize: 10.5, fontWeight: 900, color: "var(--accent)" }}>PER-ACCOUNT LAUNCH PRESET</span>
+                <span style={{ fontSize: 10.5, fontWeight: 900, color: "var(--accent)" }}>{t("ui_preset_name")}</span>
                 <div>
-                  <FieldLabel>Preset Name</FieldLabel>
-                  <input className="field glass-input" value={launchPresetName} onChange={e => setLaunchPresetName(e.target.value)} placeholder="e.g. Main farming preset" style={{ width: "100%", height: 32, fontSize: 11, outline: "none" }} disabled={saving} />
+                  <FieldLabel>{t("ui_preset_name")}</FieldLabel>
+                  <input className="field glass-input" value={launchPresetName} onChange={e => setLaunchPresetName(e.target.value)} placeholder={t("ui_e_g_main_farming_preset")} style={{ width: "100%", height: 32, fontSize: 11, outline: "none" }} disabled={saving} />
                 </div>
                 <div>
-                  <FieldLabel>Private Server URL / Code</FieldLabel>
-                  <input className="field glass-input" value={defaultPrivateServer} onChange={e => setDefaultPrivateServer(e.target.value)} placeholder="Optional private server link or code" style={{ width: "100%", height: 32, fontSize: 11, outline: "none" }} disabled={saving} />
+                  <FieldLabel>{t("ui_private_server_url_code")}</FieldLabel>
+                  <input className="field glass-input" value={defaultPrivateServer} onChange={e => setDefaultPrivateServer(e.target.value)} placeholder={t("ui_optional_private_server_link_or_code")} style={{ width: "100%", height: 32, fontSize: 11, outline: "none" }} disabled={saving} />
                 </div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                   <div>
-                    <FieldLabel>Launcher</FieldLabel>
+                    <FieldLabel>{t("launcher")}</FieldLabel>
                     <select className="field glass-input" value={launcherPreference} onChange={e => setLauncherPreference(e.target.value)} style={{ width: "100%", height: 32, fontSize: 11, outline: "none" }} disabled={saving}>
-                      <option value="">Use global setting</option>
-                      <option value="official">Official Roblox</option>
+                      <option value="">{t("ui_use_global_setting")}</option>
+                      <option value="official">{t("official_roblox_name")}</option>
                       <option value="reiya">Reiya Built-in</option>
                       <option value="bloxstrap">Bloxstrap</option>
                       <option value="fishstrap">Fishstrap</option>
-                      <option value="protocol">System Protocol</option>
+                      <option value="protocol">{t("system_protocol_name")}</option>
                     </select>
                   </div>
                   <div>
-                    <FieldLabel>Startup Delay (seconds)</FieldLabel>
+                    <FieldLabel>{t("ui_startup_delay_seconds")}</FieldLabel>
                     <input type="number" min={0} max={300} className="field glass-input" value={launchDelaySeconds} onChange={e => setLaunchDelaySeconds(Math.max(0, Math.min(300, Number(e.target.value))))} style={{ width: "100%", height: 32, fontSize: 11, outline: "none" }} disabled={saving} />
                   </div>
                 </div>
               </div>
 
               <div>
-                <FieldLabel>Favorite Games (Place IDs)</FieldLabel>
+                <FieldLabel>{t("ui_favorite_games_place_ids")}</FieldLabel>
                 <input
                   className="field glass-input"
                   value={favoriteGames}
@@ -489,7 +484,7 @@ export const AccountConfigSidebarModal: FC<{
                   disabled={saving}
                 />
                 <div style={{ fontSize: 9.5, color: "var(--t3)", marginTop: 4 }}>
-                  Enter Place IDs separated by commas. Game thumbnails will be displayed on the account card.
+                  {t("ui_enter_place_ids_separated_by_commas")}
                 </div>
               </div>
 
@@ -498,15 +493,16 @@ export const AccountConfigSidebarModal: FC<{
                 <input
                   type="number"
                   className="field glass-input"
+                  min={0}
+                  max={86400}
                   value={cooldown}
-                  onChange={e => setCooldown(Number(e.target.value))}
+                  onChange={e => setCooldown(Math.min(86400, Math.max(0, Math.round(Number(e.target.value)) || 0)))}
                   style={{ width: "100%", height: 34, fontSize: 11.5, outline: "none" }}
                   disabled={saving}
                 />
               </div>
 
               <div style={{ display: "flex", gap: 20, marginTop: 4 }}>
-                <Toggle label={t("safe_launch")} value={safeLaunch} onChange={setSafeLaunch} />
                 <Toggle label={t("auto_rejoin")} value={autoRejoin} onChange={setAutoRejoin} />
               </div>
             </div>
@@ -515,7 +511,7 @@ export const AccountConfigSidebarModal: FC<{
           {/* TAB 3: NOTES & TAGS */}
           {activeTab === "notes" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <span style={{ fontSize: 12, fontWeight: 900, color: "var(--accent)", letterSpacing: "-0.2px" }}>NOTES & CUSTOM TAGS</span>
+              <span style={{ fontSize: 12, fontWeight: 900, color: "var(--accent)", letterSpacing: "-0.2px" }}>{t("ui_notes_tags")}</span>
 
               <div>
                 <FieldLabel>{t("tags_label")}</FieldLabel>
@@ -547,7 +543,7 @@ export const AccountConfigSidebarModal: FC<{
           {/* TAB 4: ACCOUNT UTILITIES */}
           {activeTab === "utilities" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <span style={{ fontSize: 12, fontWeight: 900, color: "var(--amber)", letterSpacing: "-0.2px" }}>ROBLOX ACCOUNT UTILITIES</span>
+              <span style={{ fontSize: 12, fontWeight: 900, color: "var(--amber)", letterSpacing: "-0.2px" }}>{t("account_utilities_menu")}</span>
 
               {utilStatus && (
                 <div style={{ padding: "8px 12px", borderRadius: 8, fontSize: 11, fontWeight: 700, background: utilIsError ? "rgba(248,113,113,0.12)" : "rgba(52,211,153,0.12)", color: utilIsError ? "var(--red)" : "var(--green)", border: `1px solid ${utilIsError ? "rgba(248,113,113,0.25)" : "rgba(52,211,153,0.25)"}` }}>
@@ -557,32 +553,32 @@ export const AccountConfigSidebarModal: FC<{
 
               {/* Set Display Name */}
               <div>
-                <FieldLabel>Change Roblox Display Name</FieldLabel>
+                <FieldLabel>{t("ui_change_roblox_display_name")}</FieldLabel>
                 <div style={{ display: "flex", gap: 8 }}>
                   <input
                     className="field glass-input"
                     value={utilNewDisplayName}
                     onChange={e => setUtilNewDisplayName(e.target.value)}
-                    placeholder="New display name"
+                    placeholder={t("new_display_name_placeholder")}
                     style={{ flex: 1, height: 32, fontSize: 11, outline: "none" }}
                     disabled={utilLoading}
                   />
                   <button onClick={handleSetRobloxDisplayName} disabled={utilLoading || !utilNewDisplayName.trim()} className="btn" style={{ padding: "0 12px", fontSize: 10.5, fontWeight: 800 }}>
-                    Update
+                    {t("update_btn")}
                   </button>
                 </div>
               </div>
 
               {/* Password Change */}
               <div>
-                <FieldLabel>Change Roblox Password</FieldLabel>
+                <FieldLabel>{t("ui_change_roblox_password")}</FieldLabel>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   <input
                     type="password"
                     className="field glass-input"
                     value={utilCurrentPassword}
                     onChange={e => setUtilCurrentPassword(e.target.value)}
-                    placeholder="Current password"
+                    placeholder={t("current_password_placeholder")}
                     style={{ width: "100%", height: 32, fontSize: 11, outline: "none" }}
                     disabled={utilLoading}
                   />
@@ -592,12 +588,12 @@ export const AccountConfigSidebarModal: FC<{
                       className="field glass-input"
                       value={utilNewPassword}
                       onChange={e => setUtilNewPassword(e.target.value)}
-                      placeholder="New password"
+                      placeholder={t("new_password_placeholder")}
                       style={{ flex: 1, height: 32, fontSize: 11, outline: "none" }}
                       disabled={utilLoading}
                     />
                     <button onClick={handleChangePassword} disabled={utilLoading || !utilCurrentPassword || !utilNewPassword} className="btn" style={{ padding: "0 12px", fontSize: 10.5, fontWeight: 800 }}>
-                      Change
+                      {t("change_password_btn")}
                     </button>
                   </div>
                 </div>
@@ -605,21 +601,21 @@ export const AccountConfigSidebarModal: FC<{
 
               {/* Friends & Block */}
               <div>
-                <FieldLabel>Social Actions (Friend / Block)</FieldLabel>
+                <FieldLabel>{t("ui_social_actions_friend_block")}</FieldLabel>
                 <div style={{ display: "flex", gap: 8 }}>
                   <input
                     className="field glass-input"
                     value={utilTargetUser}
                     onChange={e => setUtilTargetUser(e.target.value)}
-                    placeholder="Target username"
+                    placeholder={t("target_username_placeholder")}
                     style={{ flex: 1, height: 32, fontSize: 11, outline: "none" }}
                     disabled={utilLoading}
                   />
                   <button onClick={handleSendFriend} disabled={utilLoading || !utilTargetUser.trim()} className="btn btn-ghost" style={{ padding: "0 10px", fontSize: 10.5 }}>
-                    Friend
+                    {t("ui_friend")}
                   </button>
                   <button onClick={handleBlockUser} disabled={utilLoading || !utilTargetUser.trim()} className="btn btn-ghost" style={{ padding: "0 10px", fontSize: 10.5, color: "var(--red)" }}>
-                    Block
+                    {t("block_btn")}
                   </button>
                 </div>
               </div>
@@ -627,7 +623,7 @@ export const AccountConfigSidebarModal: FC<{
               {/* Sign Out All Sessions */}
               <div style={{ marginTop: 4 }}>
                 <button onClick={handleSignOutAll} disabled={utilLoading} className="btn btn-ghost" style={{ width: "100%", padding: "7px 0", fontSize: 11, color: "var(--amber)" }}>
-                  Sign Out All Other Sessions
+                  {t("ui_sign_out_all_other_sessions")}
                 </button>
               </div>
             </div>
@@ -636,7 +632,7 @@ export const AccountConfigSidebarModal: FC<{
           {/* TAB 5: SECURITY & COOKIE */}
           {activeTab === "security" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              <span style={{ fontSize: 12, fontWeight: 900, color: "var(--red)", letterSpacing: "-0.2px" }}>SECURITY & COOKIE MANAGEMENT</span>
+              <span style={{ fontSize: 12, fontWeight: 900, color: "var(--red)", letterSpacing: "-0.2px" }}>{t("ui_security_cookie")}</span>
 
               <div>
                 <FieldLabel>Roblox Cookie (.ROBLOSECURITY)</FieldLabel>
@@ -650,22 +646,22 @@ export const AccountConfigSidebarModal: FC<{
                     />
                   ) : (
                     <div style={{ padding: "10px 14px", background: "rgba(248,113,113,0.06)", borderRadius: 8, border: "1px solid rgba(248,113,113,0.2)", fontSize: 11, color: "var(--t3)" }}>
-                      ⚠️ Roblox cookies grant full access to your account. Keep them secure.
+                      {t("ui_roblox_cookies_grant_full_access_to")}
                     </div>
                   )}
 
                   <div style={{ display: "flex", gap: 8 }}>
                     {!showCookie ? (
                       <button onClick={handleFetchCookie} disabled={cookieLoading} className="btn btn-ghost" style={{ flex: 1, fontSize: 10.5 }}>
-                        {cookieLoading ? "Decrypting..." : "Reveal Cookie"}
+                        {cookieLoading ? t("checking") : t("ui_reveal_cookie")}
                       </button>
                     ) : (
                       <button onClick={() => setShowCookie(false)} className="btn btn-ghost" style={{ flex: 1, fontSize: 10.5 }}>
-                        Hide Cookie
+                        {t("ui_hide_cookie")}
                       </button>
                     )}
                     <button onClick={handleCopyCookie} className="btn" style={{ flex: 1, fontSize: 10.5, fontWeight: 800 }}>
-                      Copy Cookie
+                      {t("copy_cookie_menu")}
                     </button>
                   </div>
                 </div>
@@ -673,25 +669,25 @@ export const AccountConfigSidebarModal: FC<{
 
               <div style={{ padding: "12px 14px", background: "var(--g03)", borderRadius: 10, border: "1px solid var(--g05)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
                 <div>
-                  <div style={{ fontSize: 10, fontWeight: 800, color: "var(--t2)", marginBottom: 3 }}>SAVED LOGIN PASSWORD</div>
+                  <div style={{ fontSize: 10, fontWeight: 800, color: "var(--t2)", marginBottom: 3 }}>{t("ui_saved_login_password")}</div>
                   <div style={{ fontSize: 9.5, color: "var(--t3)" }}>
-                    {account.has_password ? "A saved password is available for this account." : "No password was saved when this account was imported."}
+                    {account.has_password ? t("ui_a_saved_password_is_available_for") : t("ui_no_password_was_saved_when_this")}
                   </div>
                 </div>
                 <button onClick={handleCopySavedPassword} disabled={!account.has_password} className="btn btn-ghost" style={{ flexShrink: 0, fontSize: 10.5, opacity: account.has_password ? 1 : 0.45 }}>
-                  Copy Password
+                  {t("copy_password_menu")}
                 </button>
               </div>
 
               {/* Export / Import Config */}
               <div style={{ padding: "12px 14px", background: "var(--g03)", borderRadius: 10, border: "1px solid var(--g05)", display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
-                <span style={{ fontSize: 10, fontWeight: 800, color: "var(--t3)" }}>EXPORT & IMPORT CONFIG</span>
+                <span style={{ fontSize: 10, fontWeight: 800, color: "var(--t3)" }}>{t("ui_export_import_config")}</span>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button onClick={handleExportConfig} className="btn btn-ghost" style={{ flex: 1, fontSize: 10.5 }}>
-                    Copy Config JSON
+                    {t("ui_copy_config_json")}
                   </button>
                   <button onClick={handleImportConfig} className="btn btn-ghost" style={{ flex: 1, fontSize: 10.5 }}>
-                    Paste Config JSON
+                    {t("ui_paste_config_json")}
                   </button>
                 </div>
               </div>
@@ -702,10 +698,10 @@ export const AccountConfigSidebarModal: FC<{
           {(activeTab === "general" || activeTab === "games" || activeTab === "notes") && (
             <div style={{ marginTop: "auto", paddingTop: 14, borderTop: "1px solid var(--g06)", display: "flex", gap: 10, justifyContent: "flex-end" }}>
               <button onClick={onClose} disabled={saving} className="btn btn-ghost" style={{ padding: "0 16px", height: 34, fontSize: 11 }}>
-                Cancel
+                {t("cancel")}
               </button>
               <button onClick={handleSaveGeneralAndGames} disabled={saving} className="btn" style={{ padding: "0 22px", height: 34, background: "#FFFFFF", color: "#000", fontWeight: 800, fontSize: 11 }}>
-                {saving ? "Saving..." : "Save Settings"}
+                {saving ? t("saving") : t("save_settings")}
               </button>
             </div>
           )}

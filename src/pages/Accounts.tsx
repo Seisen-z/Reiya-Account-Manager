@@ -1,8 +1,11 @@
 import { AccountLaunchStatus } from "../components/AccountLaunchStatus";
 import { AccountLimitLink, isFreeAccountLimit } from "../components/AccountLimitLink";
+import { openLoginWindow, useRelogin } from "../lib/relogin";
+import { useRemoveAccounts } from "../lib/useRemoveAccounts";
+import { explainLaunchError } from "../lib/launchErrors";
 import { useLanguage } from "../context/LanguageContext";
 import { useToast } from "../components/Toast";
-import { forgetAccountLaunch, useAccountLauncher, useObservedLaunchSessions, type LaunchFeedback } from "../lib/useAccountLauncher";
+import { useAccountLauncher, useObservedLaunchSessions, type LaunchFeedback } from "../lib/useAccountLauncher";
 import { useState, useEffect, useMemo, useCallback, useRef, type ReactNode, type DragEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -65,13 +68,6 @@ export interface Account {
   group?: string;
 }
 
-interface LoginResultPayload {
-  cookie: string | null;
-  window_label: string;
-  target_username: string | null;
-  error: string | null;
-}
-
 interface Session {
   pid: number;
   user_id: number | null;
@@ -94,6 +90,8 @@ export default function Accounts() {
   const { t } = useLanguage();
   const confirmDialog = useConfirm();
   const toast = useToast();
+  const relogin = useRelogin();
+  const removeAccounts = useRemoveAccounts();
   const [accounts, setAccounts] = useState<Account[]>(() => {
     if (accountsCache.loaded && accountsCache.accounts.length > 0) {
       return accountsCache.accounts;
@@ -200,11 +198,11 @@ export default function Accounts() {
 
   const handleExport = async () => {
     const pwd = exportPwd.trim();
-    if (pwd.length < 8) { setExportErr("Choose a backup password of at least 8 characters."); return; }
+    if (pwd.length < 8) { setExportErr(t("ui_choose_a_backup_password_of_at")); return; }
     setExportLoading(true); setExportErr(""); setExportOk("");
     try {
       const path = await invoke<string>("export_accounts", { password: pwd });
-      setExportOk(`Saved to: ${path}`);
+      setExportOk(t("ui_saved_to").replace("{1}", String(path)));
       setExportPwd("");
     } catch (e) {
       if (String(e) !== "cancelled") setExportErr(String(e));
@@ -232,7 +230,7 @@ export default function Accounts() {
         });
         setImportPreview(null);
         setImportSelection(new Set());
-        setImportOk("Imported " + added + (added === 1 ? " new account." : " new accounts."));
+        setImportOk(t("ui_new_accounts_imported").replace("{1}", String(added)));
         await loadAccounts();
       } else {
         const preview = await invoke<BackupImportPreview>("preview_account_import", { password: importPwd.trim() });
@@ -475,15 +473,12 @@ export default function Accounts() {
   const handleRemove = async (userId: number, username: string) => {
     if (!(await confirmDialog({
       title: `${t("remove_account_confirm")}${username}?`,
-      message: "The account's saved login and settings will be deleted from this app. Your Roblox account itself isn't affected.",
+      message: t("remove_account_body"),
       confirmLabel: t("remove_account_menu"),
       danger: true,
     }))) return;
-    try {
-      await invoke("remove_account", { userId });
-      forgetAccountLaunch(userId);
-      setAccounts(prev => prev.filter(a => a.user_id !== userId));
-    } catch (error) { toast.error(String(error)); }
+    const removed = await removeAccounts([{ user_id: userId, username }]);
+    setAccounts(prev => prev.filter(a => !removed.includes(a.user_id)));
   };
 
   const handleLaunch = async (userId: number) => {
@@ -492,7 +487,7 @@ export default function Accounts() {
         userId, placeId: null, jobId: null, accessCode: null,
         useBootstrapper: localStorage.getItem("reiya_use_bootstrapper") === "true",
       });
-    } catch (e) { toast.error(`Launch failed: ${e}`); }
+    } catch (e) { toast.error(explainLaunchError(String(e), t).text); }
   };
 
   const handleReplayLaunch = async (userId: number, placeId: string) => {
@@ -501,7 +496,7 @@ export default function Accounts() {
         userId, placeId, jobId: null, accessCode: null,
         useBootstrapper: localStorage.getItem("reiya_use_bootstrapper") === "true",
       });
-    } catch (e) { toast.error(`Launch failed: ${e}`); }
+    } catch (e) { toast.error(explainLaunchError(String(e), t).text); }
   };
 
   const handleCopyUsername = (userId: number, username: string) => {
@@ -535,7 +530,7 @@ export default function Accounts() {
         jobId: null, accessCode: null,
         useBootstrapper: localStorage.getItem("reiya_use_bootstrapper") === "true",
       });
-    } catch (e) { toast.error(`Launch failed: ${e}`); }
+    } catch (e) { toast.error(explainLaunchError(String(e), t).text); }
   };
 
   const handleDragStart = (e: DragEvent, userId: number) => {
@@ -549,8 +544,13 @@ export default function Accounts() {
     e.preventDefault();
     const srcId = dragSrcId.current;
     if (srcId === null || srcId === targetId) return;
-    // Build new order from current visible list
-    const base = visible.map(a => a.user_id);
+    // Start from what is on screen, but keep the place of accounts a search or filter hides.
+    const shown = visible.map(a => a.user_id);
+    const known = new Set(accounts.map(a => a.user_id));
+    const all = [...new Set([...customOrder.filter(id => known.has(id)), ...accounts.map(a => a.user_id)])];
+    const onScreen = new Set(shown);
+    let next = 0;
+    const base = all.map(id => (onScreen.has(id) ? shown[next++] : id));
     const srcIdx = base.indexOf(srcId);
     const tgtIdx = base.indexOf(targetId);
     if (srcIdx === -1 || tgtIdx === -1) return;
@@ -577,27 +577,8 @@ export default function Accounts() {
     }
   };
 
-  const handleRelogin = async (username: string) => {
-    setLoginLoading(true);
-    try {
-      const res = await loginOneAccount(username);
-      if (res && res.cookie) {
-        const acc = await invoke<Account>("add_account", { cookie: res.cookie });
-        setAccounts(prev => {
-          const idx = prev.findIndex(a => a.user_id === acc.user_id);
-          return idx >= 0 ? prev.map((a, i) => i === idx ? acc : a) : [...prev, acc];
-        });
-        toast.success(`${acc.username}'s cookie was refreshed.`);
-      } else {
-        const reason = res?.error || "Login window was closed or cookie extraction failed.";
-        toast.warning(`Relogin not saved: ${reason}`);
-      }
-    } catch (e) {
-      toast.error(`Relogin failed: ${String(e)}`);
-    } finally {
-      setLoginLoading(false);
-    }
-  };
+  const handleRelogin = (account: Account) => void relogin([account]);
+  const expired = accounts.filter(a => a.cookie_status === "Expired");
 
   const handleOpenCookieMenu = async () => {
     setAddMenu(false);
@@ -605,9 +586,9 @@ export default function Accounts() {
       const clip = await readText();
       if (clip && clip.includes(".ROBLOSECURITY")) {
         if (await confirmDialog({
-          title: "Import the cookie from your clipboard?",
-          message: "A Roblox login cookie was found on your clipboard. Import it as a new account?",
-          confirmLabel: "Import",
+          title: t("ui_import_the_cookie_from_your_clipboard"),
+          message: t("ui_a_roblox_login_cookie_was_found"),
+          confirmLabel: t("import"),
         })) {
           setAdding(true); setAddError("");
           try {
@@ -659,40 +640,10 @@ export default function Accounts() {
     }
   };
 
-  const loginOneAccount = (username?: string, password?: string): Promise<LoginResultPayload | null> => {
-    return new Promise((resolve) => {
-      let unlisten: (() => void) | null = null;
-      const windowLabel = `login-${Math.floor(Math.random() * 1000000000)}`;
-
-      const setupListener = async () => {
-        unlisten = await listen<LoginResultPayload>("login-cookie-result", (event) => {
-          if (event.payload.window_label === windowLabel) {
-            if (unlisten) unlisten();
-            resolve(event.payload);
-          }
-        });
-      };
-
-      setupListener().then(async () => {
-        try {
-          await invoke("open_login_window", {
-            windowLabel,
-            username: username || null,
-            password: password || null,
-          });
-        } catch (e) {
-          if (unlisten) unlisten();
-          toast.error(`Failed to open login window: ${String(e)}`);
-          resolve(null);
-        }
-      });
-    });
-  };
-
   const handleManualLogin = async () => {
     setAddMenu(false); setLoginLoading(true);
     try {
-      const res = await loginOneAccount();
+      const res = await openLoginWindow();
       if (res && res.cookie) {
         const acc = await invoke<Account>("add_account", { cookie: res.cookie });
         setAccounts(prev => {
@@ -700,11 +651,11 @@ export default function Accounts() {
           return idx >= 0 ? prev.map((a, i) => i === idx ? acc : a) : [...prev, acc];
         });
       } else {
-        const reason = res?.error || "Login window was closed or cookie extraction failed.";
-        toast.warning(`Login not saved: ${reason}`);
+        const reason = res?.error || t("ui_login_window_was_closed_or_cookie");
+        toast.warning(t("ui_login_not_saved").replace("{1}", String(reason)));
       }
     } catch (e) {
-      toast.error(`Manual login failed: ${String(e)}`);
+      toast.error(t("ui_manual_login_failed").replace("{1}", String(String(e))));
     } finally {
       setLoginLoading(false);
     }
@@ -734,7 +685,7 @@ export default function Accounts() {
       await new Promise(r => setTimeout(r, index * 800));
 
       setLoginError(`Opening window ${index + 1}/${total}: ${username}...`);
-      const res = await loginOneAccount(username, password);
+      const res = await openLoginWindow(username, password);
       doneCount++;
       setLoginError(`${doneCount}/${total} windows completed...`);
 
@@ -794,24 +745,27 @@ export default function Accounts() {
     const chosen = accounts.filter(a => selected.has(a.user_id));
     const skipped = chosen.filter(a => a.cookie_status !== "Valid").length;
     const targets = chosen.filter(a => a.cookie_status === "Valid" && !launchingAccounts.has(a.user_id));
-    if (skipped > 0) toast.warning(`${skipped} selected ${skipped === 1 ? "account needs" : "accounts need"} to log in again and ${skipped === 1 ? "was" : "were"} skipped.`);
+    if (skipped > 0) {
+      toast.warning(t("bulk_skipped").replace("{n}", String(skipped)),
+        { label: t("accp_relogin"), onClick: () => void relogin(chosen.filter(a => a.cookie_status !== "Valid")) });
+    }
     if (bulkLaunching || targets.length === 0) return;
     setBulkLaunching(true);
-    setBulkStatus(`Launching ${targets.length} accounts...`);
+    setBulkStatus(t("ui_launching_accounts").replace("{1}", String(targets.length)));
     const results = await Promise.allSettled(targets.map(acc => launchAccount({
       userId: acc.user_id, placeId: null, jobId: null, accessCode: null,
       useBootstrapper: localStorage.getItem("reiya_use_bootstrapper") === "true",
     })));
     const failed = targets.filter((_, index) => results[index].status === "rejected");
     setBulkLaunching(false);
-    setBulkStatus(`Launched ${targets.length - failed.length} of ${targets.length} accounts`);
-    if (failed.length) toast.error(`Failed to launch: ${failed.map(acc => acc.username).join(", ")}`);
+    setBulkStatus(t("ui_launched_of_accounts").replace("{1}", String(targets.length - failed.length)).replace("{2}", String(targets.length)));
+    if (failed.length) toast.error(t("ui_failed_to_launch").replace("{1}", String(failed.map(acc => acc.username).join(", "))));
   };
 
   const handleBulkValidate = async () => {
     const targets = accounts.filter(a => selected.has(a.user_id));
     if (targets.length === 0) return;
-    setBulkStatus(`Checking ${targets.length} logins...`);
+    setBulkStatus(t("ui_checking_logins").replace("{1}", String(targets.length)));
     let ok = 0;
     for (const acc of targets) {
       setCheckingIds(prev => new Set(prev).add(acc.user_id));
@@ -822,7 +776,7 @@ export default function Accounts() {
       } catch { }
       setCheckingIds(prev => { const next = new Set(prev); next.delete(acc.user_id); return next; });
     }
-    setBulkStatus(`${ok} of ${targets.length} logins working`);
+    setBulkStatus(t("ui_of_logins_working").replace("{1}", String(ok)).replace("{2}", String(targets.length)));
     setTimeout(() => setBulkStatus(""), 4000);
   };
 
@@ -833,29 +787,17 @@ export default function Accounts() {
     if (targets.length === 0) return;
     const names = targets.slice(0, 5).map(a => "@" + a.username).join(", ") + (targets.length > 5 ? ` +${targets.length - 5}` : "");
     if (!(await confirmDialog({
-      title: `Remove ${targets.length} ${targets.length === 1 ? "account" : "accounts"}?`,
-      message: <>{names}<br /><br />Their saved logins and settings will be deleted from this app. The Roblox accounts themselves aren't affected.</>,
+      title: t("remove_accounts_title").replace("{n}", String(targets.length)),
+      message: <>{names}<br /><br />{t("remove_accounts_body")}</>,
       confirmLabel: t("remove_account_menu"),
       danger: true,
     }))) return;
     deletingAccounts.current = true;
-    const removed = new Set<number>();
-    let firstError = "";
     try {
-      for (const account of targets) {
-        try {
-          await invoke("remove_account", { userId: account.user_id });
-          forgetAccountLaunch(account.user_id);
-          removed.add(account.user_id);
-        } catch (error) {
-          if (!firstError) firstError = String(error);
-        }
-      }
-      setAccounts(current => current.filter(account => !removed.has(account.user_id)));
-      setSelected(current => new Set([...current].filter(id => !removed.has(id))));
+      const removed = await removeAccounts(targets);
+      setAccounts(current => current.filter(account => !removed.includes(account.user_id)));
+      setSelected(current => new Set([...current].filter(id => !removed.includes(id))));
       setBulkStatus("");
-      if (firstError) toast.error("Removed " + removed.size + " of " + targets.length + " accounts. " + firstError);
-      else toast.success("Removed " + removed.size + " account(s).");
     } finally {
       deletingAccounts.current = false;
     }
@@ -868,7 +810,7 @@ export default function Accounts() {
     }
     setAccounts(prev => prev.map(a => selected.has(a.user_id) ? { ...a, group: groupInput.trim() } as any : a));
     setMoveGroupModal(false); setGroupInput(""); clearSelection();
-    setBulkStatus(`Moved ${targets.length} accounts to group "${groupInput.trim() || "none"}"`);
+    setBulkStatus(t("ui_moved_accounts_to_group").replace("{1}", String(targets.length)).replace("{2}", String(groupInput.trim() || "none")));
     setTimeout(() => setBulkStatus(""), 3000);
   };
 
@@ -913,7 +855,7 @@ export default function Accounts() {
       }
       await loadAccounts();
       setBulkPresetModal(false);
-      setBulkStatus(`Updated ${changed} account(s)`);
+      setBulkStatus(t("ui_updated_account_s").replace("{1}", String(changed)));
       clearSelection();
       setTimeout(() => setBulkStatus(""), 3500);
     } catch (e) { setBulkPresetError(String(e)); }
@@ -944,6 +886,8 @@ export default function Accounts() {
           selectedCount={selected.size}
           needsLoginCount={accounts.length - validCount}
           needsLoginActive={filter === "needs_login"}
+          expiredCount={expired.length}
+          onFixLogins={() => void relogin(expired)}
           onShowNeedsLogin={() => setFilter(filter === "needs_login" ? "all" : "needs_login")}
           addMenu={addMenu}
           setAddMenu={setAddMenu}
@@ -1013,7 +957,7 @@ export default function Accounts() {
 
       {/* ── ACCOUNT LIST GRID ── */}
       <div
-        className="scroll"
+        className="scroll acct-grid"
         style={{
           flex: 1, overflowY: "auto", padding: "20px 24px",
           display: "grid", gridTemplateColumns: viewMode === "card" ? "repeat(auto-fill, minmax(280px, 1fr))" : "1fr",
@@ -1080,7 +1024,7 @@ export default function Accounts() {
               onRemove={() => handleRemove(account.user_id, account.username)}
               onLaunch={() => handleLaunch(account.user_id)}
               onValidate={() => handleValidate(account.user_id)}
-              onRelogin={() => handleRelogin(account.username)}
+              onRelogin={() => handleRelogin(account)}
               onCopyUsername={() => handleCopyUsername(account.user_id, account.username)}
               onCopyUserId={() => handleCopyUserId(account.user_id)}
               onLaunchGame={(placeId) => handleReplayLaunch(account.user_id, placeId)}
@@ -1108,7 +1052,7 @@ export default function Accounts() {
         onClose={() => setDetailAccount(null)}
         onLaunch={() => { if (detailAccount) handleLaunch(detailAccount.user_id); }}
         onValidate={() => { if (detailAccount) handleValidate(detailAccount.user_id); }}
-        onRelogin={() => { if (detailAccount) handleRelogin(detailAccount.username); }}
+        onRelogin={() => { if (detailAccount) handleRelogin(detailAccount); }}
         onOpenUtilities={() => {
           if (!detailAccount) return;
           setSelectedUtilAccount(detailAccount);
@@ -1167,15 +1111,9 @@ export default function Accounts() {
         account={selectedUtilAccount}
         onClose={() => setSelectedUtilAccount(null)}
         onRefresh={loadAccounts}
-        onRemoveAccount={async (userId) => {
-          try {
-            await invoke("remove_account", { userId });
-            forgetAccountLaunch(userId);
-            setAccounts(prev => prev.filter(a => a.user_id !== userId));
-            setSelectedUtilAccount(null);
-          } catch (e) {
-            toast.error(String(e));
-          }
+        onRemoveAccount={async (userId, username) => {
+          await handleRemove(userId, username);
+          setSelectedUtilAccount(null);
         }}
       />
 
@@ -1248,6 +1186,7 @@ export function AccountDetailModal({
   onTagClick: (tag: string) => void;
   onSaveNotes: (notes: string) => void;
 }) {
+  const { t } = useLanguage();
   const [editingNotes, setEditingNotes] = useState("");
   const [isEditing, setIsEditing] = useState(false);
 
@@ -1269,7 +1208,7 @@ export function AccountDetailModal({
   })();
 
   return (
-    <AccountModal title="Account Information & Games" onClose={onClose} wide>
+    <AccountModal title={t("ui_account_information")} onClose={onClose} wide>
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {/* Header Profile Hero */}
         <div
@@ -1306,9 +1245,9 @@ export function AccountDetailModal({
               )}
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 4, fontSize: 11, color: "var(--t3)" }}>
-              <span onClick={onCopyUsername} style={{ cursor: "pointer" }} title="Click to copy">@{account.username}</span>
+              <span onClick={onCopyUsername} style={{ cursor: "pointer" }} title={t("ui_click_to_copy")}>@{account.username}</span>
               <span>·</span>
-              <span onClick={onCopyUserId} style={{ cursor: "pointer" }} title="Click to copy">User ID: {account.user_id}</span>
+              <span onClick={onCopyUserId} style={{ cursor: "pointer" }} title={t("ui_click_to_copy")}>{t("ui_user_id").replace("{1}", String(account.user_id))}</span>
             </div>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
@@ -1318,14 +1257,14 @@ export function AccountDetailModal({
               className="btn"
               style={{ background: "var(--accent)", color: "#000", fontWeight: 800, fontSize: 11, padding: "8px 14px", borderRadius: 8 }}
             >
-              🚀 Launch
+              {t("launch")}
             </button>
             <button
               onClick={onOpenUtilities}
               className="btn btn-ghost"
               style={{ fontSize: 11, padding: "8px 12px", borderRadius: 8 }}
             >
-              ⚙️ Utilities
+              {t("utilities")}
             </button>
           </div>
         </div>
@@ -1334,45 +1273,45 @@ export function AccountDetailModal({
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
           {/* Account Details Box */}
           <div style={{ padding: 14, background: "var(--g03)", borderRadius: 12, border: "1px solid var(--g05)", display: "flex", flexDirection: "column", gap: 8 }}>
-            <span style={{ fontSize: 10, fontWeight: 900, color: "var(--t3)", letterSpacing: "0.08em" }}>ACCOUNT DETAILS</span>
+            <span style={{ fontSize: 10, fontWeight: 900, color: "var(--t3)", letterSpacing: "0.08em" }}>{t("ui_account_information")}</span>
             <div style={{ fontSize: 11, display: "flex", justifyContent: "space-between", color: "var(--t2)" }}>
-              <span style={{ color: "var(--t3)" }}>Last Launched:</span>
-              <span>{account.last_launched_at ? new Date(account.last_launched_at).toLocaleString() : "Never"}</span>
+              <span style={{ color: "var(--t3)" }}>{t("last_launched")}</span>
+              <span>{account.last_launched_at ? new Date(account.last_launched_at).toLocaleString() : t("never")}</span>
             </div>
             <div style={{ fontSize: 11, display: "flex", justifyContent: "space-between", color: "var(--t2)" }}>
-              <span style={{ color: "var(--t3)" }}>Added Date:</span>
+              <span style={{ color: "var(--t3)" }}>{t("ui_added_date")}</span>
               <span>{new Date(account.added_at).toLocaleDateString()}</span>
             </div>
             <div style={{ fontSize: 11, display: "flex", justifyContent: "space-between", color: "var(--t2)" }}>
-              <span style={{ color: "var(--t3)" }}>Cookie Status:</span>
+              <span style={{ color: "var(--t3)" }}>{t("ui_cookie_health")}</span>
               <span style={{ color: statusColor, fontWeight: 700 }}>{account.cookie_status}</span>
             </div>
             <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
               {!isValid && (
                 <button onClick={onRelogin} className="btn" style={{ flex: 1, background: "rgba(248,113,113,0.15)", color: "var(--red)", fontSize: 10, padding: "4px 8px" }}>
-                  Relogin Account
+                  {t("accp_relogin")}
                 </button>
               )}
               <button onClick={onValidate} className="btn btn-ghost" style={{ flex: 1, fontSize: 10, padding: "4px 8px" }}>
-                Re-validate Cookie
+                {t("accp_check_login")}
               </button>
             </div>
           </div>
 
           {/* Games Info Box */}
           <div style={{ padding: 14, background: "var(--g03)", borderRadius: 12, border: "1px solid var(--g05)", display: "flex", flexDirection: "column", gap: 8 }}>
-            <span style={{ fontSize: 10, fontWeight: 900, color: "var(--accent)", letterSpacing: "0.08em" }}>GAMES & DEFAULTS</span>
+            <span style={{ fontSize: 10, fontWeight: 900, color: "var(--accent)", letterSpacing: "0.08em" }}>{t("ui_games_launch")}</span>
             <div style={{ fontSize: 11, display: "flex", justifyContent: "space-between", color: "var(--t2)" }}>
-              <span style={{ color: "var(--t3)" }}>Default Game:</span>
-              <span style={{ fontWeight: 700, color: "var(--accent)" }}>{account.default_game_name || (account.default_place_id ? `Place ${account.default_place_id}` : "None")}</span>
+              <span style={{ color: "var(--t3)" }}>{t("ui_default_game_name")}</span>
+              <span style={{ fontWeight: 700, color: "var(--accent)" }}>{account.default_game_name || (account.default_place_id ? `Place ${account.default_place_id}` : t("ui_none"))}</span>
             </div>
             <div style={{ fontSize: 11, display: "flex", justifyContent: "space-between", color: "var(--t2)" }}>
-              <span style={{ color: "var(--t3)" }}>Last Played Game:</span>
-              <span>{account.last_played_game || "None"}</span>
+              <span style={{ color: "var(--t3)" }}>{t("ui_last_game_played")}</span>
+              <span>{account.last_played_game || t("ui_none")}</span>
             </div>
             {history.length > 0 && (
               <div style={{ marginTop: 4 }}>
-                <span style={{ fontSize: 9.5, color: "var(--t3)", fontWeight: 700 }}>Recent Games History ({history.length}):</span>
+                <span style={{ fontSize: 9.5, color: "var(--t3)", fontWeight: 700 }}>{t("recently_played")} ({history.length})</span>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 4 }}>
                   {history.map((g, i) => (
                     <span key={i} style={{ fontSize: 9, padding: "2px 6px", borderRadius: 4, background: "color-mix(in srgb, var(--accent) 12%, transparent)", color: "var(--accent)", border: "1px solid color-mix(in srgb, var(--accent) 25%, transparent)" }}>
@@ -1388,18 +1327,18 @@ export function AccountDetailModal({
         {/* Notes & Tags Section */}
         <div style={{ padding: 14, background: "var(--g03)", borderRadius: 12, border: "1px solid var(--g05)", display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <span style={{ fontSize: 10, fontWeight: 900, color: "var(--t3)", letterSpacing: "0.08em" }}>NOTES & TAGS</span>
+            <span style={{ fontSize: 10, fontWeight: 900, color: "var(--t3)", letterSpacing: "0.08em" }}>{t("ui_notes_tags")}</span>
             {!isEditing ? (
               <button onClick={() => setIsEditing(true)} style={{ background: "none", border: "none", color: "var(--accent)", fontSize: 10, fontWeight: 700, cursor: "pointer" }}>
-                Edit Notes
+                {t("edit_notes_menu")}
               </button>
             ) : (
               <div style={{ display: "flex", gap: 6 }}>
                 <button onClick={() => { onSaveNotes(editingNotes); setIsEditing(false); }} style={{ background: "none", border: "none", color: "var(--green)", fontSize: 10, fontWeight: 700, cursor: "pointer" }}>
-                  Save
+                  {t("save")}
                 </button>
                 <button onClick={() => setIsEditing(false)} style={{ background: "none", border: "none", color: "var(--t3)", fontSize: 10, cursor: "pointer" }}>
-                  Cancel
+                  {t("cancel")}
                 </button>
               </div>
             )}
@@ -1420,12 +1359,12 @@ export function AccountDetailModal({
               value={editingNotes}
               onChange={e => setEditingNotes(e.target.value)}
               rows={3}
-              placeholder="Add notes for this account..."
+              placeholder={t("ui_add_notes_for_this_account")}
               style={{ width: "100%", fontSize: 11, padding: 8, borderRadius: 6, background: "var(--g02)", border: "1px solid var(--g08)", color: "var(--t1)", outline: "none", resize: "vertical" }}
             />
           ) : (
             <div style={{ fontSize: 11, color: account.notes ? "var(--t2)" : "var(--t3)", fontStyle: account.notes ? "normal" : "italic", lineHeight: 1.4 }}>
-              {account.notes || "No notes added for this account yet."}
+              {account.notes || t("ui_no_notes_added_for_this_account")}
             </div>
           )}
         </div>
@@ -1468,6 +1407,7 @@ function FavGameChip({ placeId, count, active, onClick }: { placeId: string; cou
 }
 
 export function GameThumbnailBadge({ placeId, size = 26, onLaunch }: { placeId: string; size?: number; onLaunch?: (placeId: string) => void }) {
+  const { t } = useLanguage();
   const [gameName, setGameName] = useState<string>(() => CATALOG.find(g => g.placeId === placeId)?.name || "");
 
   useEffect(() => {
@@ -1481,7 +1421,7 @@ export function GameThumbnailBadge({ placeId, size = 26, onLaunch }: { placeId: 
 
   const label = gameName || `Place ${placeId}`;
   return (
-    <Tooltip content={onLaunch ? `${label} · Click to launch` : label} position="left">
+    <Tooltip content={onLaunch ? t("ui_launch").replace("{1}", String(label)) : label} position="left">
       <div
         onClick={e => {
           if (onLaunch) { e.stopPropagation(); onLaunch(placeId); }
@@ -1634,7 +1574,7 @@ function AccountCard({
   );
 
   const statusLine = launchState?.phase
-    ? <AccountLaunchStatus state={launchState} running={isRunning} onRetry={onRetryLaunch} />
+    ? <AccountLaunchStatus account={account} state={launchState} running={isRunning} onRetry={onRetryLaunch} />
     : (
       <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, fontWeight: 700, color, minWidth: 0 }}>
         {state === "checking" && <LoaderIcon size={11} style={{ animation: "spin 1s linear infinite" }} />}

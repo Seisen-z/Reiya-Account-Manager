@@ -1,3 +1,4 @@
+import { useLanguage } from "../context/LanguageContext";
 import { FC } from "react";
 import { AccountModal, ModalBtn, ModalActions, FieldLabel, ErrorMsg } from "../pages/Accounts";
 
@@ -11,14 +12,14 @@ export const ExportAccountsModal: FC<{
   onClose: () => void;
   onExport: () => void;
 }> = ({ open, exportPwd, setExportPwd, exportLoading, exportErr, exportOk, onClose, onExport }) => {
+  const { t } = useLanguage();
   if (!open) return null;
   return (
-    <AccountModal title="Export Backup" onClose={onClose}>
+    <AccountModal title={t("accp_export")} onClose={onClose}>
       <p style={{ fontSize: 11, color: "var(--t2)", marginBottom: 16, lineHeight: 1.7 }}>
-        All accounts will be exported to a <code style={{ color: "var(--amber)", fontFamily: "monospace" }}>.reiya</code> backup file.
-        The file holds your account cookies, so it is encrypted with a password you choose. You need this password to restore the backup, and it cannot be recovered if you lose it.
-      </p>
-      <FieldLabel>BACKUP PASSWORD (8+ CHARACTERS)</FieldLabel>
+        {t("ui_all_accounts_are_saved_to_a")}
+              </p>
+      <FieldLabel>{t("ui_backup_password")}</FieldLabel>
       <input
         type="password"
         autoFocus
@@ -26,7 +27,7 @@ export const ExportAccountsModal: FC<{
         value={exportPwd}
         onChange={e => setExportPwd(e.target.value)}
         onKeyDown={e => { if (e.key === "Enter") onExport(); }}
-        placeholder="Backup password"
+        placeholder={t("ui_backup_password")}
         disabled={exportLoading}
         style={{
           width: "100%", height: 38, padding: "0 13px", borderRadius: 10, outline: "none",
@@ -41,8 +42,8 @@ export const ExportAccountsModal: FC<{
         </div>
       )}
       <ModalActions>
-        <ModalBtn label="Cancel" onClick={onClose} disabled={exportLoading} />
-        <ModalBtn label={exportLoading ? "Exporting..." : "Export Backup"} onClick={onExport} primary disabled={exportLoading || exportPwd.trim().length < 8} />
+        <ModalBtn label={t("cancel")} onClick={onClose} disabled={exportLoading} />
+        <ModalBtn label={exportLoading ? t("saving") : t("accp_export")} onClick={onExport} primary disabled={exportLoading || exportPwd.trim().length < 8} />
       </ModalActions>
     </AccountModal>
   );

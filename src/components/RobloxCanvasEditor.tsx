@@ -24,8 +24,8 @@ const FILLS = ["grid", "mixed", "columns", "rows", "main-left", "main-top", "cas
 
 const numInput: React.CSSProperties = { ...field, width: "100%", minWidth: 0 };
 
-const monLabel = (m: Monitor, i: number) =>
-  `Monitor ${i + 1}${m.primary ? " (primary)" : ""} · ${m.w}×${m.h} · ${m.vertical ? "Vertical" : "Horizontal"}`;
+const monLabel = (m: Monitor, i: number, t: (key: string) => string) =>
+  `${t("ui_monitor").replace("{1}", String(i + 1))}${m.primary ? ` (${t("ui_primary")})` : ""} · ${m.w}×${m.h} · ${m.vertical ? t("ui_vertical") : t("ui_horizontal")}`;
 
 const centerIn = (s: Rect, m: Monitor) => {
   const cx = s.x + s.w / 2, cy = s.y + s.h / 2;
@@ -89,7 +89,7 @@ export const RobloxCanvasEditor: FC<{
   useEffect(() => { if (mon && mon.name !== activeName) setActiveName(mon.name); }, [mon, activeName]);
 
   if (!mon) {
-    return <div ref={setRootEl} style={{ color: "var(--t2)", fontSize: 12 }}>Looking for monitors…</div>;
+    return <div ref={setRootEl} style={{ color: "var(--t2)", fontSize: 12 }}>{t("ui_looking_for_monitors")}</div>;
   }
 
   const slots = slotsLocal;
@@ -221,7 +221,7 @@ export const RobloxCanvasEditor: FC<{
       const s = slots[i];
       await invoke("set_roblox_window_rect", { hwnd: ordered[i].hwnd, x: s.x, y: s.y, w: s.w, h: s.h }).catch(() => {});
     }
-    setMsg(n === 0 ? "No open Roblox windows or no slots yet." : `Moved ${n} window(s) into their slots.`);
+    setMsg(n === 0 ? t("ui_no_open_roblox_windows_or_no") : t("ui_moved_window_s_into_their_slots").replace("{1}", String(n)));
     setTimeout(() => setMsg(""), 3500);
   };
 
@@ -247,9 +247,9 @@ export const RobloxCanvasEditor: FC<{
         {monitors.length > 1 && (
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
             {monitors.map((m, i) => (
-              <button key={m.name} title={monLabel(m, i)} className={`btn ${m.name === mon.name ? "btn-primary" : "btn-ghost"}`}
+              <button key={m.name} title={monLabel(m, i, t)} className={`btn ${m.name === mon.name ? "btn-primary" : "btn-ghost"}`}
                 onClick={() => { setActiveName(m.name); setSel(null); }}>
-                Monitor {i + 1} ({slots.filter(s => centerIn(s, m)).length})
+                {t("ui_monitor").replace("{1}", String(i + 1))} ({slots.filter(s => centerIn(s, m)).length})
               </button>
             ))}
           </div>
@@ -306,32 +306,32 @@ export const RobloxCanvasEditor: FC<{
           })}
           {monSlotIdx.length === 0 && (
             <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--t2)", fontSize: 12, pointerEvents: "none" }}>
-              Empty. Fill it with a layout, or add a slot.
+              {t("ui_empty_fill_it_with_a_layout")}
             </div>
           )}
         </div>
-        <div className="row-desc" style={{ marginTop: 6 }}>Drag to move, drag an edge to resize. New Roblox windows open into the first free slot.</div>
+        <div className="row-desc" style={{ marginTop: 6 }}>{t("ui_drag_to_move_drag_an_edge")}</div>
       </div>
 
       <div style={{ width: SIDE_W, flexShrink: 0, display: "flex", flexDirection: "column", gap: 16 }}>
         <div>
-          <div style={heading}>Start from a layout</div>
+          <div style={heading}>{t("ui_start_from_a_layout")}</div>
           <div style={{ display: "flex", gap: 6 }}>
-            <Select grow label="Layout" value={fillStyle} onChange={setFillStyle}
+            <Select grow label={t("ui_layout")} value={fillStyle} onChange={setFillStyle}
               options={FILLS.map(f => [f, t("style_" + f.replace("-", "_"))] as [string, string])} />
-            <input type="number" min={1} max={20} aria-label="Number of windows" style={{ ...field, width: 52 }} value={fillCount}
+            <input type="number" min={1} max={20} aria-label={t("ui_number_of_windows")} style={{ ...field, width: 52 }} value={fillCount}
               onChange={e => setFillCount(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} />
-            <button className="btn btn-primary" onClick={fill}>Fill</button>
+            <button className="btn btn-primary" onClick={fill}>{t("ui_fill")}</button>
           </div>
         </div>
 
         <div>
-          <div style={heading}>{selOnThis ? `Slot ${sel! + 1}` : "Slots"}</div>
+          <div style={heading}>{selOnThis ? t("ui_slot").replace("{1}", String(sel! + 1)) : t("ui_slots")}</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <button className="btn btn-ghost" onClick={addSlot}>Add</button>
-            <button className="btn btn-ghost" onClick={duplicate} disabled={!selOnThis}>Duplicate</button>
-            <button className="btn btn-ghost" onClick={remove} disabled={sel === null}>Delete</button>
-            <button className="btn btn-ghost" onClick={clearMonitor} disabled={monSlotIdx.length === 0}>Clear</button>
+            <button className="btn btn-ghost" onClick={addSlot}>{t("add")}</button>
+            <button className="btn btn-ghost" onClick={duplicate} disabled={!selOnThis}>{t("ui_duplicate")}</button>
+            <button className="btn btn-ghost" onClick={remove} disabled={sel === null}>{t("ui_delete")}</button>
+            <button className="btn btn-ghost" onClick={clearMonitor} disabled={monSlotIdx.length === 0}>{t("acc_clear")}</button>
           </div>
           {selOnThis && selSlot && (
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginTop: 8 }}>
@@ -341,7 +341,7 @@ export const RobloxCanvasEditor: FC<{
               {num("H", selSlot.h, v => patchSel({ h: v }))}
               {monitors.length > 1 && (
                 <div style={{ gridColumn: "1 / -1" }}>
-                  <Select label="Monitor" value={mon.name} options={monitors.map((m, i) => [m.name, monLabel(m, i)] as [string, string])}
+                  <Select label={t("ui_monitor_2")} value={mon.name} options={monitors.map((m, i) => [m.name, monLabel(m, i, t)] as [string, string])}
                     onChange={name => { const m = monitors.find(x => x.name === name); if (m) moveToMonitor(m); }} />
                 </div>
               )}
@@ -350,10 +350,10 @@ export const RobloxCanvasEditor: FC<{
         </div>
 
         <div>
-          <div style={heading}>Open windows</div>
+          <div style={heading}>{t("ui_open_windows")}</div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            <button className="btn btn-ghost" onClick={applyToOpen} disabled={wins.length === 0 || slots.length === 0}>Move into slots</button>
-            <button className="btn btn-ghost" onClick={importOpen} disabled={monWins.length === 0}>Copy positions</button>
+            <button className="btn btn-ghost" onClick={applyToOpen} disabled={wins.length === 0 || slots.length === 0}>{t("ui_move_into_slots")}</button>
+            <button className="btn btn-ghost" onClick={importOpen} disabled={monWins.length === 0}>{t("ui_copy_positions")}</button>
           </div>
           {msg && <div className="row-desc" style={{ marginTop: 6 }}>{msg}</div>}
         </div>
@@ -366,6 +366,7 @@ export const RobloxCanvasEditor: FC<{
 
 /** The connected monitors drawn in their real shape; click to use one. Nothing picked means the primary. */
 export const MonitorPicker: FC<{ value: string[] | undefined; onChange: (v: string[]) => void }> = ({ value, onChange }) => {
+  const { t } = useLanguage();
   const [mons, setMons] = useState<Monitor[]>([]);
   useEffect(() => {
     const load = () => invoke<Monitor[]>("get_monitors").then(setMons).catch(() => {});
@@ -386,7 +387,7 @@ export const MonitorPicker: FC<{ value: string[] | undefined; onChange: (v: stri
       {mons.map((m, i) => {
         const on = isOn(m);
         return (
-          <button type="button" key={m.name} aria-pressed={on} title={monLabel(m, i)} onClick={() => toggle(m)}
+          <button type="button" key={m.name} aria-pressed={on} title={monLabel(m, i, t)} onClick={() => toggle(m)}
             style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 5, background: "none", border: "none", padding: 0, cursor: "pointer" }}>
             <span style={{
               width: (m.w / big) * 68, height: (m.h / big) * 68, borderRadius: 7, display: "flex", alignItems: "center", justifyContent: "center",
@@ -397,7 +398,7 @@ export const MonitorPicker: FC<{ value: string[] | undefined; onChange: (v: stri
           </button>
         );
       })}
-      {mons.length === 0 && <span className="row-desc">No monitors found</span>}
+      {mons.length === 0 && <span className="row-desc">{t("ui_no_monitors_found")}</span>}
     </div>
   );
 };

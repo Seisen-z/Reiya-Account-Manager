@@ -64,7 +64,7 @@ export const LaunchAgain: FC<{
               className="launch-chip"
               disabled={launchingAccounts.has(record.userId)}
               onClick={() => onLaunch(record)}
-              title={`Launch @${account.username} into ${game}`}
+              title={t("ui_launch_into").replace("{1}", String(account.username)).replace("{2}", String(game))}
             >
               <span className="launch-chip-faces">
                 {account.avatar_url

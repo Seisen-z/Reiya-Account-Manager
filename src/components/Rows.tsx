@@ -84,7 +84,7 @@ export function Select({ value, options, onChange, label, width, grow }: {
           {options.map(([id, text]) => (
             <button type="button" role="option" aria-selected={id === value} key={id} onClick={() => { onChange(id); setOpen(false); }}
               style={{
-                display: "block", width: "100%", textAlign: "left", whiteSpace: "nowrap", border: "none", borderRadius: 7, padding: "6px 10px",
+                display: "block", width: "100%", textAlign: "start", whiteSpace: "nowrap", border: "none", borderRadius: 7, padding: "6px 10px",
                 font: "600 12px inherit", cursor: "pointer", background: id === value ? "var(--accent)" : "transparent",
                 color: id === value ? "var(--accent-text)" : "var(--t1)",
               }}>{text}</button>

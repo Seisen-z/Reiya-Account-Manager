@@ -50,7 +50,7 @@ export const RecentGamesSection: FC<{
                   e.stopPropagation();
                 }
               }}
-              placeholder="Place ID or URL…"
+              placeholder={t("ui_place_id_or_url")}
               className="field glass-input"
               style={{ width: 110, height: 22, fontSize: 9.5, padding: "0 7px" }}
             />}

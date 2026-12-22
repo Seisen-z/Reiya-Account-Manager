@@ -66,7 +66,7 @@ export default function RateBanner({ onRated }: { onRated?: (stats: RatingStats)
     }}>
       <button
         onClick={dismiss}
-        aria-label="Dismiss"
+        aria-label={t("dismiss")}
         style={{
           position: "absolute", top: 5, right: 6,
           width: 16, height: 16, border: "none", background: "transparent",
