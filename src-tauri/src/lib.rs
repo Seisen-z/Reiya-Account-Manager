@@ -7701,7 +7701,7 @@ mod tests {
 
         let _dir = test_support::TempAppData::new();
         let acc = test_support::account(777, "secret-cookie");
-        write_stored_unlocked(&[acc.clone()]).unwrap();
+        write_stored_unlocked(std::slice::from_ref(&acc)).unwrap();
 
         let (saved, applied) = commit_cookie_validation(
             &acc,
