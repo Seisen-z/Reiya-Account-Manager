@@ -17,6 +17,9 @@ const KNOWN: [RegExp, string, LaunchFix | null][] = [
 
 export function explainLaunchError(error: string, t: (key: string) => string): { text: string; fix: LaunchFix | null } {
   const reason = error.replace(/^Error: /, "");
+  if (/banned|moderated|terminated|not approved/i.test(reason)) {
+    return { text: reason, fix: null };
+  }
   const known = KNOWN.find(([pattern]) => pattern.test(reason));
   if (!known) return { text: reason, fix: "retry" };
   const seconds = /in (\d+) seconds/.exec(reason)?.[1] ?? "?";

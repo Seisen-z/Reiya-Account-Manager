@@ -476,6 +476,8 @@ struct StoredAccount {
     group: Option<String>,
     #[serde(default)]
     cookie_updated_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    status_reason: Option<String>,
 }
 
 /// What the frontend sees (no raw cookie).
@@ -506,6 +508,14 @@ pub struct AccountDto {
     has_password: bool,
     group: Option<String>,
     cookie_updated_at: Option<String>,
+    #[serde(default)]
+    status_reason: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct AccountHealthResult {
+    account: AccountDto,
+    check_error: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -897,6 +907,7 @@ fn to_dto(a: &StoredAccount) -> AccountDto {
         has_password: a.password.as_deref().is_some_and(|p| !p.is_empty()),
         group: a.group.clone(),
         cookie_updated_at: a.cookie_updated_at.map(|d| d.to_rfc3339()),
+        status_reason: a.status_reason.clone(),
     }
 }
 
@@ -938,17 +949,120 @@ struct RbxAuthUser {
     display_name: String,
 }
 
-async fn fetch_user_info(cookie: &str) -> Option<(RbxAuthUser, Option<String>)> {
+fn body_mentions_moderation(body: &str) -> bool {
+    let lower = body.to_lowercase();
+    lower.contains("moderated")
+        || lower.contains("banned")
+        || lower.contains("terminated")
+        || lower.contains("not approved")
+        || lower.contains("account deleted")
+}
+
+fn format_moderation_payload(json: &serde_json::Value) -> Option<String> {
+    let punishment = json
+        .get("punishmentTypeDescription")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let has_id = json
+        .get("punishmentId")
+        .and_then(|v| v.as_i64())
+        .is_some_and(|id| id > 0)
+        || json
+            .get("punishedUserId")
+            .and_then(|v| v.as_i64())
+            .is_some_and(|id| id > 0);
+    if punishment.is_none() && !has_id {
+        return None;
+    }
+
+    let kind = punishment.unwrap_or("Moderated");
+    let msg = json
+        .get("messageToUser")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let end_date = json
+        .get("endDate")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.split('T').next().unwrap_or(s));
+
+    let mut out = format!("Account moderated ({})", kind);
+    if let Some(end) = end_date {
+        out.push_str(&format!(" until {}", end));
+    }
+    if let Some(m) = msg {
+        let clipped: String = m.chars().take(120).collect();
+        out.push_str(&format!(": {}", clipped));
+    }
+    Some(out)
+}
+
+async fn fetch_user_ban_status(client: &reqwest::Client, user_id: i64) -> Option<bool> {
+    let resp = client
+        .get(format!("https://users.roblox.com/v1/users/{}", user_id))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let json = resp.json::<serde_json::Value>().await.ok()?;
+    json.get("isBanned").and_then(|v| v.as_bool())
+}
+
+async fn fetch_moderation_detail(client: &reqwest::Client, cookie: &str) -> Option<String> {
+    let resp = client
+        .get("https://usermoderation.roblox.com/v1/not-approved")
+        .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let json = resp.json::<serde_json::Value>().await.ok()?;
+    format_moderation_payload(&json)
+}
+
+async fn check_ban_or_moderation(client: &reqwest::Client, user_id: Option<i64>, cookie: &str) -> Option<String> {
+    if let Some(detail) = fetch_moderation_detail(client, cookie).await {
+        return Some(detail);
+    }
+    if let Some(uid) = user_id {
+        if fetch_user_ban_status(client, uid).await == Some(true) {
+            return Some("Account is banned or terminated on Roblox.".into());
+        }
+    }
+    None
+}
+
+fn describe_reqwest_error(err: &reqwest::Error) -> String {
+    if err.is_timeout() {
+        "Request to Roblox timed out. Check your internet connection.".into()
+    } else if err.is_connect() {
+        "Could not connect to Roblox. Check your internet connection, VPN, or firewall.".into()
+    } else {
+        "Couldn't reach Roblox. Check your internet connection and try again.".into()
+    }
+}
+
+async fn fetch_user_info(cookie: &str) -> Result<(RbxAuthUser, Option<String>), String> {
     let client = http();
     let resp = client
         .get("https://users.roblox.com/v1/users/authenticated")
         .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
         .send()
         .await
-        .ok()?;
+        .map_err(|e| {
+            eprintln!("[combo] fetch_user_info transport error: {}", e);
+            describe_reqwest_error(&e)
+        })?;
     let status = resp.status();
     eprintln!("[combo] fetch_user_info → HTTP {}", status);
-    if resp.status().is_success() {
+    if status.is_success() {
         let mut new_cookie = None;
         for hdr in resp.headers().get_all("set-cookie").iter() {
             if let Ok(s) = hdr.to_str() {
@@ -957,12 +1071,34 @@ async fn fetch_user_info(cookie: &str) -> Option<(RbxAuthUser, Option<String>)> 
                 }
             }
         }
-        let user = resp.json().await.ok()?;
-        Some((user, new_cookie))
+        let user: RbxAuthUser = resp
+            .json()
+            .await
+            .map_err(|_| "Roblox returned an unreadable account response. Try again.".to_string())?;
+        Ok((user, new_cookie))
     } else {
         let body = resp.text().await.unwrap_or_default();
         eprintln!("[combo] fetch_user_info FAILED — status={} body={}", status, body);
-        None
+        match status.as_u16() {
+            401 => {
+                if let Some(detail) = fetch_moderation_detail(&client, cookie).await {
+                    return Err(detail);
+                }
+                Err("Cookie is invalid or expired (HTTP 401). Log in again to get a fresh cookie.".into())
+            }
+            403 => {
+                if let Some(detail) = fetch_moderation_detail(&client, cookie).await {
+                    return Err(detail);
+                }
+                if body_mentions_moderation(&body) {
+                    return Err("Account appears to be banned or moderated on Roblox (HTTP 403).".into());
+                }
+                Err("Roblox refused this cookie (HTTP 403). The account may be moderated, challenged, or IP-restricted.".into())
+            }
+            429 => Err("Roblox rate-limited the request (HTTP 429). Wait a minute and try again.".into()),
+            code if code >= 500 => Err(format!("Roblox servers returned an error (HTTP {}). Try again shortly.", code)),
+            code => Err(format!("Roblox rejected the cookie (HTTP {}).", code)),
+        }
     }
 }
 
@@ -970,44 +1106,117 @@ async fn fetch_user_info(cookie: &str) -> Option<(RbxAuthUser, Option<String>)> 
 enum LoginCheck {
     /// The login works. Roblox may have handed back a refreshed cookie.
     Valid { rotated: Option<String> },
-    /// Roblox said the login is no longer valid (HTTP 401).
-    Expired,
-    /// Roblox could not be reached or answered with anything else (rate limit, server error,
-    /// network problem). Says nothing about the login, so the saved status must not change.
-    Unknown,
+    /// Roblox said the login is no longer valid (HTTP 401) and the account is not banned.
+    Expired { detail: String },
+    /// The account is banned, terminated, or actively moderated on Roblox.
+    Banned { detail: String },
+    /// Roblox could not be reached or answered with a transient/other error (rate limit,
+    /// server error, network problem, non-ban 403). Says nothing definitive about expiry,
+    /// so the saved status must not be overwritten as expired.
+    Failed { detail: String },
 }
 
-/// Checks a saved login. Only an explicit 401 from Roblox counts as expired; a rate-limited
-/// request is retried once after a short pause.
-async fn check_login(cookie: &str) -> LoginCheck {
+/// Checks a saved login, distinguishing valid, expired cookies, banned/moderated accounts,
+/// rate limits, and network/server errors.
+async fn check_login(user_id: Option<i64>, cookie: &str) -> LoginCheck {
     let Ok(client) = reqwest::Client::builder()
         .user_agent("Mozilla/5.0")
         .timeout(std::time::Duration::from_secs(10))
-        .build() else { return LoginCheck::Unknown };
+        .build()
+    else {
+        return LoginCheck::Failed {
+            detail: "Could not initialize HTTP client for account check.".into(),
+        };
+    };
+
     for attempt in 0..2 {
-        let Ok(resp) = client
+        let resp = match client
             .get("https://users.roblox.com/v1/users/authenticated")
             .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
             .send()
-            .await else { return LoginCheck::Unknown };
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => return LoginCheck::Failed { detail: describe_reqwest_error(&e) },
+        };
+
         let status = resp.status();
         if status.is_success() {
-            let rotated = resp.headers().get_all("set-cookie").iter()
+            let rotated = resp
+                .headers()
+                .get_all("set-cookie")
+                .iter()
                 .filter_map(|hdr| hdr.to_str().ok())
                 .rfind(|s| s.contains(".ROBLOSECURITY="))
                 .map(clean_cookie);
+            let parsed_uid = resp
+                .json::<serde_json::Value>()
+                .await
+                .ok()
+                .and_then(|v| v.get("id").and_then(|id| id.as_i64()))
+                .or(user_id);
+            let active_cookie = rotated.as_deref().unwrap_or(cookie);
+            if let Some(detail) = check_ban_or_moderation(&client, parsed_uid, active_cookie).await {
+                return LoginCheck::Banned { detail };
+            }
             return LoginCheck::Valid { rotated };
         }
+
         if status == reqwest::StatusCode::UNAUTHORIZED {
-            return LoginCheck::Expired;
+            if let Some(detail) = check_ban_or_moderation(&client, user_id, cookie).await {
+                return LoginCheck::Banned { detail };
+            }
+            return LoginCheck::Expired {
+                detail: "Cookie expired or signed out (HTTP 401). Log in again.".into(),
+            };
         }
-        if status == reqwest::StatusCode::TOO_MANY_REQUESTS && attempt == 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-            continue;
+
+        if status == reqwest::StatusCode::FORBIDDEN {
+            let body = resp.text().await.unwrap_or_default();
+            if let Some(detail) = check_ban_or_moderation(&client, user_id, cookie).await {
+                return LoginCheck::Banned { detail };
+            }
+            if body_mentions_moderation(&body) {
+                return LoginCheck::Banned {
+                    detail: "Account is banned or moderated on Roblox (HTTP 403).".into(),
+                };
+            }
+            return LoginCheck::Failed {
+                detail: "Roblox refused this session (HTTP 403). The account may be moderated, challenged, or IP-restricted.".into(),
+            };
         }
-        return LoginCheck::Unknown;
+
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            if attempt == 0 {
+                let wait_secs = resp
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .map(|s| s.clamp(1, 4))
+                    .unwrap_or(2);
+                tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
+                continue;
+            }
+            return LoginCheck::Failed {
+                detail: "Roblox rate-limited the check (HTTP 429). Wait a minute and try again.".into(),
+            };
+        }
+
+        if status.is_server_error() {
+            return LoginCheck::Failed {
+                detail: format!("Roblox servers returned an error (HTTP {}). Try again shortly.", status.as_u16()),
+            };
+        }
+
+        return LoginCheck::Failed {
+            detail: format!("Unexpected response from Roblox (HTTP {}).", status.as_u16()),
+        };
     }
-    LoginCheck::Unknown
+
+    LoginCheck::Failed {
+        detail: "Roblox rate-limited the check (HTTP 429). Wait a minute and try again.".into(),
+    }
 }
 
 async fn fetch_avatar_url(user_id: i64) -> String {
@@ -1324,9 +1533,9 @@ async fn add_account(cookie: String) -> Result<AccountDto, String> {
 
     let (user, rotated) = fetch_user_info(&clean)
         .await
-        .ok_or_else(|| {
-            eprintln!("[combo] add_account — fetch_user_info returned None (cookie invalid or network error)");
-            "Failed to validate cookie. It may be expired or invalid.".to_string()
+        .map_err(|err| {
+            eprintln!("[combo] add_account — fetch_user_info failed: {}", err);
+            err
         })?;
     eprintln!("[combo] add_account — validated as user_id={}", user.id);
     let final_cookie = rotated.unwrap_or(clean);
@@ -1355,6 +1564,7 @@ async fn store_validated_account(
             existing.avatar_url = avatar_url;
             existing.cookie_status = "Valid".into();
             existing.cookie_updated_at = Some(now);
+            existing.status_reason = None;
             existing
         } else {
             accounts.push(StoredAccount {
@@ -1367,6 +1577,7 @@ async fn store_validated_account(
                 cookie_status: "Valid".into(),
                 added_at: now,
                 cookie_updated_at: Some(now),
+                status_reason: None,
                 last_launched_at: None,
                 last_played_game: String::new(),
                 notes: String::new(),
@@ -1429,10 +1640,11 @@ async fn add_accounts_bulk(cookies: Vec<String>) -> Vec<BulkAddResult> {
         };
         let result = if clean.is_empty() {
             Err("Empty or invalid cookie".into())
-        } else if let Some((user, rotated)) = fetch_user_info(&clean).await {
-            store_validated_account(user, rotated.unwrap_or(clean), true, &mut entitlement).await
         } else {
-            Err("Cookie invalid or expired".into())
+            match fetch_user_info(&clean).await {
+                Ok((user, rotated)) => store_validated_account(user, rotated.unwrap_or(clean), true, &mut entitlement).await,
+                Err(err) => Err(err),
+            }
         };
         results.push(match result {
             Ok(account) => BulkAddResult { preview, success: true, username: Some(account.username), error: None },
@@ -1519,7 +1731,8 @@ fn toggle_favorite(user_id: i64) -> Result<AccountDto, String> {
 // latest row, then merge only the fields that the validation owns.
 fn commit_cookie_validation(
     checked: &StoredAccount,
-    valid: bool,
+    new_status: &str,
+    status_reason: Option<String>,
     rotated_cookie: Option<&str>,
 ) -> Result<(StoredAccount, bool), String> {
     let _io = ACCOUNTS_IO.lock().unwrap_or_else(|e| e.into_inner());
@@ -1532,8 +1745,9 @@ fn commit_cookie_validation(
     {
         return Ok((current.clone(), false));
     }
-    current.cookie_status = if valid { "Valid".into() } else { "Expired".into() };
-    if valid {
+    current.cookie_status = new_status.into();
+    current.status_reason = status_reason;
+    if new_status == "Valid" {
         current.cookie_updated_at = Some(Utc::now());
     }
     if let Some(cookie) = rotated_cookie {
@@ -1549,27 +1763,35 @@ async fn validate_cookie(user_id: i64) -> Result<AccountDto, String> {
     let checked = load_stored().into_iter().find(|account| account.user_id == user_id)
         .ok_or("Account not found")?;
     let cookie = decrypt_cookie(&checked.encrypted_cookie)?;
-    let (valid, rotated) = match check_login(&cookie).await {
-        LoginCheck::Valid { rotated } => (true, rotated),
-        LoginCheck::Expired => (false, None),
-        // Don't mark a working login as expired just because Roblox didn't answer.
-        LoginCheck::Unknown => return Err("Couldn't reach Roblox to check this login. Try again in a minute.".into()),
+    let (new_status, reason, rotated) = match check_login(Some(user_id), &cookie).await {
+        LoginCheck::Valid { rotated } => ("Valid", None, rotated),
+        LoginCheck::Expired { detail } => ("Expired", Some(detail), None),
+        LoginCheck::Banned { detail } => ("Banned", Some(detail), None),
+        // Don't mark a working login as expired on transient network / rate-limit / 5xx errors.
+        LoginCheck::Failed { detail } => return Err(detail),
     };
-    let (account, applied) = commit_cookie_validation(&checked, valid, rotated.as_deref())?;
+    let (account, applied) = commit_cookie_validation(&checked, new_status, reason.clone(), rotated.as_deref())?;
     if applied {
+        let (kind, detail) = match new_status {
+            "Valid" => ("cookie_valid", format!("Cookie for '{}' is valid", account.username)),
+            "Banned" => (
+                "account_banned",
+                format!("'{}' — {}", account.username, reason.as_deref().unwrap_or("Account is banned or moderated")),
+            ),
+            _ => (
+                "cookie_expired",
+                format!("Cookie for '{}' has expired", account.username),
+            ),
+        };
         append_event(EventEntry {
             timestamp: Utc::now().to_rfc3339(),
-            kind: if valid { "cookie_valid".into() } else { "cookie_expired".into() },
+            kind: kind.into(),
             user_id: Some(user_id),
             username: Some(account.username.clone()),
             avatar_url: Some(account.avatar_url.clone()),
-            detail: if valid {
-                format!("Cookie for '{}' is valid", account.username)
-            } else {
-                format!("Cookie for '{}' has expired", account.username)
-            },
+            detail,
         });
-        if valid {
+        if new_status == "Valid" {
             sync_validated_account(&account, rotated.unwrap_or(cookie));
         }
     }
@@ -1832,12 +2054,27 @@ async fn launch_account_now(
     // (e.g. share-link resolution above) risks a 403 "Authentication Failed".
     let (ticket, rotated_cookie) = match get_auth_ticket(&cookie).await {
         Ok(ticket) => ticket,
-        Err(error) => {
+        Err(mut error) => {
+            if error == LOGIN_EXPIRED || error.contains("(HTTP 403)") {
+                if let Some(detail) = check_ban_or_moderation(&http(), Some(user_id), &cookie).await {
+                    if commit_cookie_validation(account, "Banned", Some(detail.clone()), None).is_ok() {
+                        let _ = app.emit("accounts-updated", ());
+                    }
+                    error = detail;
+                } else if error == LOGIN_EXPIRED
+                    && commit_cookie_validation(
+                        account,
+                        "Expired",
+                        Some("Cookie expired or signed out (HTTP 401). Log in again.".into()),
+                        None,
+                    )
+                    .is_ok()
+                {
+                    let _ = app.emit("accounts-updated", ());
+                }
+            }
             if let Some((win, _)) = &reiya {
                 emit_launch_error(win, &error);
-            }
-            if error == LOGIN_EXPIRED && commit_cookie_validation(account, false, None).is_ok() {
-                let _ = app.emit("accounts-updated", ());
             }
             return Err(error);
         }
@@ -1852,6 +2089,7 @@ async fn launch_account_now(
             existing.encrypted_cookie = encrypt_cookie(&new_cookie);
             existing.cookie_status = "Valid".into();
             existing.cookie_updated_at = Some(updated);
+            existing.status_reason = None;
             Ok(existing.clone())
         });
         match saved {
@@ -4038,27 +4276,33 @@ fn update_account_notes(user_id: i64, notes: String) -> Result<AccountDto, Strin
 }
 
 #[tauri::command]
-async fn check_account_health(user_id: i64) -> Result<String, String> {
+async fn check_account_health(user_id: i64) -> Result<AccountHealthResult, String> {
     let checked = load_stored().into_iter().find(|account| account.user_id == user_id)
         .ok_or("Account not found")?;
     let cookie = decrypt_cookie(&checked.encrypted_cookie)?;
-    // Returns the account's saved status after the check: "Valid", "Expired", or "Unknown"
-    // when Roblox couldn't be asked (the saved status is then left alone).
-    match check_login(&cookie).await {
+    // Returns the updated account plus any transient check error (e.g. rate limit or offline)
+    // without overwriting a saved valid status on transient failure.
+    match check_login(Some(user_id), &cookie).await {
         LoginCheck::Valid { rotated } => {
-            // Save "Valid" even without a refreshed cookie, so an old "Expired" is cleared.
-            let changed = rotated.is_some() || checked.cookie_status != "Valid";
-            let (account, applied) = commit_cookie_validation(&checked, true, rotated.as_deref())?;
+            let changed = rotated.is_some() || checked.cookie_status != "Valid" || checked.status_reason.is_some();
+            let (account, applied) = commit_cookie_validation(&checked, "Valid", None, rotated.as_deref())?;
             if applied && changed {
                 sync_validated_account(&account, rotated.unwrap_or(cookie));
             }
-            Ok(account.cookie_status)
+            Ok(AccountHealthResult { account: to_dto(&account), check_error: None })
         }
-        LoginCheck::Expired => {
-            let (account, _) = commit_cookie_validation(&checked, false, None)?;
-            Ok(account.cookie_status)
+        LoginCheck::Expired { detail } => {
+            let (account, _) = commit_cookie_validation(&checked, "Expired", Some(detail), None)?;
+            Ok(AccountHealthResult { account: to_dto(&account), check_error: None })
         }
-        LoginCheck::Unknown => Ok("Unknown".to_string()),
+        LoginCheck::Banned { detail } => {
+            let (account, _) = commit_cookie_validation(&checked, "Banned", Some(detail), None)?;
+            Ok(AccountHealthResult { account: to_dto(&account), check_error: None })
+        }
+        LoginCheck::Failed { detail } => Ok(AccountHealthResult {
+            account: to_dto(&checked),
+            check_error: Some(detail),
+        }),
     }
 }
 
@@ -6950,8 +7194,6 @@ async fn generate_accounts(
         let python = if cfg!(windows) { "python" } else { "python3" };
         (std::path::PathBuf::from(python), Some(dev))
     };
-    let openrouter_key = std::env::var("OPENROUTER_KEY").unwrap_or_default();
-
     let mut cmd = Command::new(&program);
     if let Some(script) = &script_arg {
         cmd.arg(script);
@@ -6959,7 +7201,6 @@ async fn generate_accounts(
     cmd.arg("--count").arg(count.to_string())
         .arg("--password").arg(&password)
         .arg("--prefix").arg(&prefix)
-        .arg("--openrouter-key").arg(&openrouter_key)
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
 
@@ -7007,10 +7248,11 @@ async fn generate_accounts(
                     let clean = clean_cookie(cookie);
                     let stored: Result<AccountDto, String> = if clean.is_empty() {
                         Err("Empty or invalid cookie".into())
-                    } else if let Some((user, rotated)) = fetch_user_info(&clean).await {
-                        store_validated_account(user, rotated.unwrap_or(clean), true, &mut entitlement).await
                     } else {
-                        Err("Cookie invalid or expired".into())
+                        match fetch_user_info(&clean).await {
+                            Ok((user, rotated)) => store_validated_account(user, rotated.unwrap_or(clean), true, &mut entitlement).await,
+                            Err(err) => Err(err),
+                        }
                     };
                     match stored {
                         Ok(acc) => {
@@ -7225,20 +7467,34 @@ pub fn run() {
 
                         for checked in accounts.iter().filter(|account| account.cookie_status == "Valid") {
                             let Ok(cookie) = decrypt_cookie(&checked.encrypted_cookie) else { continue; };
-                            let outcome = check_login(&cookie).await;
+                            let outcome = check_login(Some(checked.user_id), &cookie).await;
                             // Space the checks out so Roblox doesn't rate-limit them.
                             tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
-                            let (valid, rotated) = match outcome {
-                                LoginCheck::Valid { rotated } => (true, rotated),
-                                LoginCheck::Expired => (false, None),
-                                // No answer from Roblox: leave the account as it is.
-                                LoginCheck::Unknown => continue,
+                            let (new_status, reason, rotated) = match outcome {
+                                LoginCheck::Valid { rotated } => ("Valid", None, rotated),
+                                LoginCheck::Expired { detail } => ("Expired", Some(detail), None),
+                                LoginCheck::Banned { detail } => ("Banned", Some(detail), None),
+                                // Transient error from Roblox: leave the account as it is.
+                                LoginCheck::Failed { .. } => continue,
                             };
-                            let Ok((updated, true)) = commit_cookie_validation(checked, valid, rotated.as_deref())
+                            let Ok((updated, true)) = commit_cookie_validation(checked, new_status, reason.clone(), rotated.as_deref())
                                 else { continue; };
                             changed = true;
-                            if valid {
+                            if new_status == "Valid" {
                                 sync_validated_account(&updated, rotated.unwrap_or(cookie));
+                            } else if new_status == "Banned" {
+                                let detail = reason.unwrap_or_else(|| "Account is banned or moderated.".into());
+                                append_event(EventEntry {
+                                    timestamp: Utc::now().to_rfc3339(),
+                                    kind: "account_banned".into(),
+                                    user_id: Some(updated.user_id),
+                                    username: Some(updated.username.clone()),
+                                    avatar_url: Some(updated.avatar_url.clone()),
+                                    detail: format!("'{}' — {} (background health check)", updated.username, detail),
+                                });
+                                alerts::send_notification(&app_handle_cookie, "Account moderated", &format!("{}: {}", updated.username, detail));
+                                alerts::play_alert();
+                                alerts::notify_webhook(format!("**{}** was flagged as banned/moderated: {}", updated.username, detail));
                             } else {
                                 append_event(EventEntry {
                                     timestamp: Utc::now().to_rfc3339(),
@@ -7426,6 +7682,41 @@ mod tests {
         let status = |code| ticket_refused(reqwest::StatusCode::from_u16(code).unwrap());
         assert_eq!(status(401), LOGIN_EXPIRED);
         for code in [403, 429, 500, 503] { assert_ne!(status(code), LOGIN_EXPIRED); }
+    }
+
+    #[test]
+    fn moderation_payloads_and_validation_reasons_are_parsed_and_persisted() {
+        use super::*;
+        assert_eq!(format_moderation_payload(&serde_json::json!({})), None);
+        assert_eq!(format_moderation_payload(&serde_json::json!({"punishmentId": 0})), None);
+        let ban = format_moderation_payload(&serde_json::json!({
+            "punishmentId": 123,
+            "punishmentTypeDescription": "Ban 1 Day",
+            "messageToUser": "Harassment",
+            "endDate": "2026-12-31T12:00:00Z"
+        })).unwrap();
+        assert!(ban.contains("Ban 1 Day") && ban.contains("2026-12-31") && ban.contains("Harassment"));
+        assert!(body_mentions_moderation(r#"{"errors":[{"code":0,"message":"User is moderated"}]}"#));
+        assert!(!body_mentions_moderation(r#"{"errors":[{"code":0,"message":"Token Validation Failed"}]}"#));
+
+        let _dir = test_support::TempAppData::new();
+        let acc = test_support::account(777, "secret-cookie");
+        write_stored_unlocked(&[acc.clone()]).unwrap();
+
+        let (saved, applied) = commit_cookie_validation(
+            &acc,
+            "Banned",
+            Some("Account moderated (Ban 1 Day)".into()),
+            None,
+        ).unwrap();
+        assert!(applied);
+        assert_eq!(saved.cookie_status, "Banned");
+        assert_eq!(saved.status_reason.as_deref(), Some("Account moderated (Ban 1 Day)"));
+
+        let (revalid, applied2) = commit_cookie_validation(&saved, "Valid", None, None).unwrap();
+        assert!(applied2);
+        assert_eq!(revalid.cookie_status, "Valid");
+        assert_eq!(revalid.status_reason, None);
     }
 
     #[test]

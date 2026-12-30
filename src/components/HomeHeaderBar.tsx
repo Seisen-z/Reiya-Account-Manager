@@ -46,7 +46,8 @@ export const HomeHeaderBar: FC<{
   const slots = accountSlotsFull(usedSlots, accountPlan.limit, accountPlan.plan, t);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
-  const invalidCount = accounts.length - validCookies;
+  const bannedCount = accounts.filter(a => a.cookie_status === "Banned").length;
+  const expiredOrUnknownCount = accounts.length - validCookies - bannedCount;
 
   // Close the "More" menu when clicking anywhere else or pressing Escape.
   useEffect(() => {
@@ -64,17 +65,23 @@ export const HomeHeaderBar: FC<{
     <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, fontWeight: 700, color: "var(--t2)", whiteSpace: "nowrap" }}>
       <LoaderIcon size={12} style={{ animation: "spin 1s linear infinite" }} /> {t("hdr_checking_logins")}
     </span>
-  ) : invalidCount > 0 ? (
+  ) : (bannedCount > 0 || expiredOrUnknownCount > 0) ? (
     <button className="btn btn-ghost" onClick={onBulkCookieCheck} title={t("hdr_recheck_tip")}
       style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--red)", whiteSpace: "nowrap" }}>
       <AlertTriangleIcon size={12} />
-      {invalidCount} {invalidCount === 1 ? t("hdr_login_expired_one") : t("hdr_login_expired_many")}
+      {bannedCount > 0 && (
+        <span>{bannedCount} {t("accp_banned")}</span>
+      )}
+      {bannedCount > 0 && expiredOrUnknownCount > 0 && <span style={{ opacity: 0.6 }}>·</span>}
+      {expiredOrUnknownCount > 0 && (
+        <span>{expiredOrUnknownCount} {expiredOrUnknownCount === 1 ? t("hdr_login_expired_one") : t("hdr_login_expired_many")}</span>
+      )}
       {cookieCheckError && <span style={{ opacity: 0.8 }}>· {t("hdr_still")}</span>}
     </button>
   ) : null;
 
   return (
-    <div className="home-header" style={{ display: "flex", alignItems: "center", padding: "0 22px", height: 68, flexShrink: 0, gap: 12 }}>
+    <div className="home-header" style={{ display: "flex", alignItems: "center", padding: "0 22px", height: 68, flexShrink: 0, gap: 12, position: "relative", zIndex: 30 }}>
       {search}
       <div style={{ flex: 1 }} />
       {loginNotice}
@@ -102,7 +109,7 @@ export const HomeHeaderBar: FC<{
               role="menu"
               onClick={e => e.stopPropagation()}
               style={{
-                position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 9999, width: 240,
+                position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 40, width: 240,
                 background: "var(--modal-bg)", backdropFilter: "blur(16px)", border: "1px solid var(--modal-border)",
                 borderRadius: 12, padding: 4, boxShadow: "0 12px 36px rgba(0,0,0,.4)",
               }}

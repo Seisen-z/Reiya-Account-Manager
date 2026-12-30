@@ -50,6 +50,7 @@ export interface Account {
   avatar_url: string;
   is_favorite: boolean;
   cookie_status: string;
+  status_reason?: string | null;
   added_at: string;
   cookie_updated_at: string | null;
   last_launched_at: string | null;
@@ -127,14 +128,20 @@ export default function Accounts() {
   const [copiedUid,   setCopiedUid]   = useState<number | null>(null);
   // Accounts whose login is being checked right now (shows a spinner on the card)
   const [checkingIds, setCheckingIds] = useState<ReadonlySet<number>>(new Set());
+  // Transient check errors (rate limit, network, HTTP 403, etc.) per account
+  const [checkErrors, setCheckErrors] = useState<Record<number, string>>({});
   const [sessions,    setSessions]    = useState<Session[]>([]);
 
   // Quick place ID launch
   const [quickLaunchAccount, setQuickLaunchAccount] = useState<Account | null>(null);
   const [quickPlaceId,       setQuickPlaceId]       = useState("");
 
-  // Account Detail Modal state
-  const [detailAccount, setDetailAccount] = useState<Account | null>(null);
+  // Account Detail Modal state (store user_id so live updates reflect immediately)
+  const [detailAccountId, setDetailAccountId] = useState<number | null>(null);
+  const detailAccount = useMemo(
+    () => (detailAccountId !== null ? accounts.find(a => a.user_id === detailAccountId) ?? null : null),
+    [accounts, detailAccountId],
+  );
 
   // Inline notes editing
   const [editingNotesId,   setEditingNotesId]   = useState<number | null>(null);
@@ -247,7 +254,21 @@ export default function Accounts() {
     }
   };
 
-  const [selectedUtilAccount, setSelectedUtilAccount] = useState<Account | null>(null);
+  const [selectedUtilAccountId, setSelectedUtilAccountId] = useState<number | null>(null);
+  const selectedUtilAccount = useMemo(
+    () => (selectedUtilAccountId !== null ? accounts.find(a => a.user_id === selectedUtilAccountId) ?? null : null),
+    [accounts, selectedUtilAccountId],
+  );
+
+  const updateAccounts = useCallback((updater: (prev: Account[]) => Account[]) => {
+    setAccounts(prev => {
+      const next = updater(prev);
+      accountsCache.accounts = next;
+      accountsCache.loaded = true;
+      try { localStorage.setItem("reiya_accounts_cache", JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, []);
 
   const loadAccounts = useCallback(async () => {
     try {
@@ -268,13 +289,11 @@ export default function Accounts() {
             const userId = acc.user_id;
             try {
               const updated = await invoke<Account>("validate_cookie", { userId });
-              setAccounts(prev => {
-                const next = prev.map(a => a.user_id === userId ? updated : a);
-                accountsCache.accounts = next;
-                try { localStorage.setItem("reiya_accounts_cache", JSON.stringify(next)); } catch {}
-                return next;
-              });
-            } catch { /* silent */ }
+              updateAccounts(prev => prev.map(a => a.user_id === userId ? updated : a));
+              setCheckErrors(prev => { if (!(userId in prev)) return prev; const n = { ...prev }; delete n[userId]; return n; });
+            } catch (err) {
+              setCheckErrors(prev => ({ ...prev, [userId]: String(err) }));
+            }
             setCheckingIds(prev => { const next = new Set(prev); next.delete(userId); return next; });
           }
         };
@@ -283,7 +302,7 @@ export default function Accounts() {
       }
     } catch (e) { console.error("Failed to load accounts:", e); }
     finally { setLoading(false); }
-  }, []);
+  }, [updateAccounts]);
 
   useEffect(() => {
     loadAccounts();
@@ -312,12 +331,17 @@ export default function Accounts() {
     };
     document.addEventListener("keydown", handleKey);
 
+    let active = true;
     let unlistenAccounts: (() => void) | null = null;
     listen("accounts-updated", () => {
       loadAccounts();
-    }).then(fn => { unlistenAccounts = fn; });
+    }).then(fn => {
+      if (!active) fn();
+      else unlistenAccounts = fn;
+    });
 
     return () => {
+      active = false;
       document.removeEventListener("click", handleOutsideClick);
       document.removeEventListener("keydown", handleKey);
       if (unlistenAccounts) unlistenAccounts();
@@ -350,9 +374,13 @@ export default function Accounts() {
       });
     };
     load();
+    let active = true;
     let unlisten: (() => void) | null = null;
-    listen("session-status-changed", load).then(fn => { unlisten = fn; });
-    return () => { if (unlisten) unlisten(); };
+    listen("session-status-changed", load).then(fn => {
+      if (!active) fn();
+      else unlisten = fn;
+    });
+    return () => { active = false; if (unlisten) unlisten(); };
   }, []);
   const lastPlaceIdOf = (a: Account): string | undefined => {
     if (a.default_place_id && /^\d+$/.test(a.default_place_id)) return a.default_place_id;
@@ -364,10 +392,14 @@ export default function Accounts() {
   useEffect(() => {
     invoke<Session[]>("get_live_sessions").then(setSessions).catch(() => {});
 
+    let active = true;
     let unlistenSessions: (() => void) | null = null;
     listen("session-status-changed", () => {
       invoke<Session[]>("get_live_sessions").then(setSessions).catch(() => {});
-    }).then(fn => { unlistenSessions = fn; });
+    }).then(fn => {
+      if (!active) fn();
+      else unlistenSessions = fn;
+    });
 
     const interval = setInterval(() => {
       if (document.hidden) return;
@@ -377,6 +409,7 @@ export default function Accounts() {
     }, 5000);
 
     return () => {
+      active = false;
       clearInterval(interval);
       if (unlistenSessions) unlistenSessions();
     };
@@ -414,7 +447,7 @@ export default function Accounts() {
     if (activeGroup !== null && !groups.includes(activeGroup)) setActiveGroup(null);
   }, [groups, activeGroup]);
 
-  const STATUS_ORDER: Record<string, number> = { Valid: 0, Unknown: 1, Expired: 2 };
+  const STATUS_ORDER: Record<string, number> = { Valid: 0, Unknown: 1, Expired: 2, Banned: 3 };
   const favGamesOf = (a: Account) =>
     (localStorage.getItem("reiya_fav_games_" + a.user_id) || "").split(",").map(x => x.trim()).filter(Boolean);
   const favGameCounts = new Map<string, number>();
@@ -466,7 +499,7 @@ export default function Accounts() {
   const handleToggleFav = async (userId: number) => {
     try {
       const updated = await invoke<Account>("toggle_favorite", { userId });
-      setAccounts(prev => prev.map(a => a.user_id === userId ? updated : a));
+      updateAccounts(prev => prev.map(a => a.user_id === userId ? updated : a));
     } catch (e) { console.error(e); }
   };
 
@@ -478,7 +511,7 @@ export default function Accounts() {
       danger: true,
     }))) return;
     const removed = await removeAccounts([{ user_id: userId, username }]);
-    setAccounts(prev => prev.filter(a => !removed.includes(a.user_id)));
+    updateAccounts(prev => prev.filter(a => !removed.includes(a.user_id)));
   };
 
   const handleLaunch = async (userId: number) => {
@@ -514,7 +547,7 @@ export default function Accounts() {
   const handleSaveNotes = async (userId: number, notes: string) => {
     try {
       const updated = await invoke<Account>("update_account_notes", { userId, notes });
-      setAccounts(prev => prev.map(a => a.user_id === userId ? updated : a));
+      updateAccounts(prev => prev.map(a => a.user_id === userId ? updated : a));
     } catch (e) { console.error(e); }
     setEditingNotesId(null);
   };
@@ -563,15 +596,23 @@ export default function Accounts() {
 
   const handleValidate = async (userId: number, quiet = false) => {
     setCheckingIds(prev => new Set(prev).add(userId));
+    setCheckErrors(prev => { if (!(userId in prev)) return prev; const n = { ...prev }; delete n[userId]; return n; });
     try {
       const updated = await invoke<Account>("validate_cookie", { userId });
-      setAccounts(prev => prev.map(a => a.user_id === userId ? updated : a));
+      updateAccounts(prev => prev.map(a => a.user_id === userId ? updated : a));
       if (!quiet) {
-        if (updated.cookie_status === "Valid") toast.success(`@${updated.username}: ${t("acc_status_ready")}`);
-        else toast.warning(`@${updated.username}: ${t("accp_status_expired")}`);
+        if (updated.cookie_status === "Valid") {
+          toast.success(`@${updated.username}: ${t("acc_status_ready")}`);
+        } else if (updated.cookie_status === "Banned") {
+          toast.error(`@${updated.username}: ${updated.status_reason || t("acc_status_banned")}`);
+        } else {
+          toast.warning(`@${updated.username}: ${updated.status_reason || t("accp_status_expired")}`);
+        }
       }
     } catch (e) {
-      if (!quiet) toast.error(`${t("acc_recheck")}: ${String(e)}`);
+      const msg = String(e);
+      setCheckErrors(prev => ({ ...prev, [userId]: msg }));
+      if (!quiet) toast.error(`${t("acc_recheck")}: ${msg}`);
     } finally {
       setCheckingIds(prev => { const next = new Set(prev); next.delete(userId); return next; });
     }
@@ -579,6 +620,7 @@ export default function Accounts() {
 
   const handleRelogin = (account: Account) => void relogin([account]);
   const expired = accounts.filter(a => a.cookie_status === "Expired");
+  const bannedCount = accounts.filter(a => a.cookie_status === "Banned").length;
 
   const handleOpenCookieMenu = async () => {
     setAddMenu(false);
@@ -767,17 +809,43 @@ export default function Accounts() {
     if (targets.length === 0) return;
     setBulkStatus(t("ui_checking_logins").replace("{1}", String(targets.length)));
     let ok = 0;
-    for (const acc of targets) {
+    let expiredN = 0;
+    let bannedN = 0;
+    let failedN = 0;
+    let firstError = "";
+    for (let i = 0; i < targets.length; i++) {
+      const acc = targets[i];
+      if (i > 0) await new Promise(r => setTimeout(r, 250));
       setCheckingIds(prev => new Set(prev).add(acc.user_id));
+      setCheckErrors(prev => { if (!(acc.user_id in prev)) return prev; const n = { ...prev }; delete n[acc.user_id]; return n; });
       try {
         const result = await invoke<Account>("validate_cookie", { userId: acc.user_id });
-        setAccounts(prev => prev.map(a => a.user_id === acc.user_id ? result : a));
+        updateAccounts(prev => prev.map(a => a.user_id === acc.user_id ? result : a));
         if (result.cookie_status === "Valid") ok++;
-      } catch { }
+        else if (result.cookie_status === "Banned") bannedN++;
+        else expiredN++;
+      } catch (err) {
+        const msg = String(err);
+        failedN++;
+        if (!firstError) firstError = msg;
+        setCheckErrors(prev => ({ ...prev, [acc.user_id]: msg }));
+      }
       setCheckingIds(prev => { const next = new Set(prev); next.delete(acc.user_id); return next; });
     }
-    setBulkStatus(t("ui_of_logins_working").replace("{1}", String(ok)).replace("{2}", String(targets.length)));
-    setTimeout(() => setBulkStatus(""), 4000);
+    const parts: string[] = [t("ui_of_logins_working").replace("{1}", String(ok)).replace("{2}", String(targets.length))];
+    if (expiredN > 0) parts.push(`${expiredN} ${t("expired_suffix")}`);
+    if (bannedN > 0) parts.push(`${bannedN} ${t("accp_banned")}`);
+    if (failedN > 0) parts.push(`${failedN} ${t("acc_status_check_failed").toLowerCase()}`);
+    const summary = parts.join(" · ");
+    setBulkStatus(summary);
+    if (bannedN > 0 || failedN > 0) {
+      toast.warning(firstError ? `${summary} (${firstError})` : summary);
+    } else if (expiredN > 0) {
+      toast.warning(summary);
+    } else {
+      toast.success(summary);
+    }
+    setTimeout(() => setBulkStatus(""), 6000);
   };
 
   const deletingAccounts = useRef(false);
@@ -867,13 +935,13 @@ export default function Accounts() {
 
       {/* ── HEADER ── */}
       <div style={{
-        padding: "20px 24px 0",
+        padding: "20px 24px 14px",
         borderBottom: "1px solid var(--glass-line)",
         background: "var(--g01)",
         backdropFilter: "blur(12px)",
         flexShrink: 0,
         position: "relative",
-        zIndex: 50,
+        zIndex: 30,
       }}>
         <AccountsHeaderBar
           t={t}
@@ -884,9 +952,10 @@ export default function Accounts() {
           favCount={favCount}
           online={online}
           selectedCount={selected.size}
-          needsLoginCount={accounts.length - validCount}
+          needsLoginCount={accounts.length - validCount - bannedCount}
           needsLoginActive={filter === "needs_login"}
           expiredCount={expired.length}
+          bannedCount={bannedCount}
           onFixLogins={() => void relogin(expired)}
           onShowNeedsLogin={() => setFilter(filter === "needs_login" ? "all" : "needs_login")}
           addMenu={addMenu}
@@ -1004,6 +1073,7 @@ export default function Accounts() {
         ) : (
           visible.map(account => (
             <AccountCard
+              key={account.user_id}
               account={account}
               viewMode={viewMode}
               isLaunching={launchingAccounts.has(account.user_id)}
@@ -1017,6 +1087,7 @@ export default function Accounts() {
               editingNotesText={editingNotesId === account.user_id ? editingNotesText : ""}
               isDraggable={sortBy === "custom"}
               isChecking={checkingIds.has(account.user_id)}
+              checkError={checkErrors[account.user_id]}
               lastPlaceId={lastPlaceIdOf(account)}
               anySelected={selected.size > 0}
               onToggleSelect={() => toggleSelect(account.user_id)}
@@ -1038,8 +1109,8 @@ export default function Accounts() {
               onDragStart={(e) => handleDragStart(e, account.user_id)}
               onDragOver={handleDragOver}
               onDrop={(e) => handleDrop(e, account.user_id)}
-              onOpenDetails={() => setDetailAccount(account)}
-              onOpenUtilities={() => setSelectedUtilAccount(account)}
+              onOpenDetails={() => setDetailAccountId(account.user_id)}
+              onOpenUtilities={() => setSelectedUtilAccountId(account.user_id)}
             />
           ))
         )}
@@ -1049,13 +1120,14 @@ export default function Accounts() {
 
       <AccountDetailModal
         account={detailAccount}
-        onClose={() => setDetailAccount(null)}
+        checkError={detailAccount ? checkErrors[detailAccount.user_id] : undefined}
+        onClose={() => setDetailAccountId(null)}
         onLaunch={() => { if (detailAccount) handleLaunch(detailAccount.user_id); }}
         onValidate={() => { if (detailAccount) handleValidate(detailAccount.user_id); }}
         onRelogin={() => { if (detailAccount) handleRelogin(detailAccount); }}
         onOpenUtilities={() => {
           if (!detailAccount) return;
-          setSelectedUtilAccount(detailAccount);
+          setSelectedUtilAccountId(detailAccount.user_id);
         }}
         onCopyUsername={() => { if (detailAccount) handleCopyUsername(detailAccount.user_id, detailAccount.username); }}
         onCopyUserId={() => { if (detailAccount) handleCopyUserId(detailAccount.user_id); }}
@@ -1109,11 +1181,11 @@ export default function Accounts() {
 
       <AccountConfigSidebarModal
         account={selectedUtilAccount}
-        onClose={() => setSelectedUtilAccount(null)}
+        onClose={() => setSelectedUtilAccountId(null)}
         onRefresh={loadAccounts}
         onRemoveAccount={async (userId, username) => {
           await handleRemove(userId, username);
-          setSelectedUtilAccount(null);
+          setSelectedUtilAccountId(null);
         }}
       />
 
@@ -1172,10 +1244,11 @@ export default function Accounts() {
 
 /* ── Account Detail Modal ── */
 export function AccountDetailModal({
-  account, onClose, onLaunch, onValidate, onRelogin, onOpenUtilities,
+  account, checkError, onClose, onLaunch, onValidate, onRelogin, onOpenUtilities,
   onCopyUsername, onCopyUserId, onTagClick, onSaveNotes,
 }: {
   account: Account | null;
+  checkError?: string;
   onClose: () => void;
   onLaunch: () => void;
   onValidate: () => void;
@@ -1284,8 +1357,19 @@ export function AccountDetailModal({
             </div>
             <div style={{ fontSize: 11, display: "flex", justifyContent: "space-between", color: "var(--t2)" }}>
               <span style={{ color: "var(--t3)" }}>{t("ui_cookie_health")}</span>
-              <span style={{ color: statusColor, fontWeight: 700 }}>{account.cookie_status}</span>
+              <span style={{ color: statusColor, fontWeight: 700 }}>
+                {account.cookie_status === "Banned" ? t("acc_status_banned") : account.cookie_status}
+              </span>
             </div>
+            {(checkError || account.status_reason) && (
+              <div style={{
+                fontSize: 10.5, lineHeight: 1.45, color: "var(--red)",
+                background: "rgba(248,113,113,0.08)", border: "1px solid rgba(248,113,113,0.22)",
+                borderRadius: 8, padding: "7px 9px", overflowWrap: "anywhere",
+              }}>
+                {checkError || account.status_reason}
+              </div>
+            )}
             <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
               {!isValid && (
                 <button onClick={onRelogin} className="btn" style={{ flex: 1, background: "rgba(248,113,113,0.15)", color: "var(--red)", fontSize: 10, padding: "4px 8px" }}>
@@ -1453,24 +1537,26 @@ function relativeTime(iso: string | null | undefined, t: (k: string) => string):
   return t("time_ago_days").replace("{d}", String(Math.floor(sec / 86400)));
 }
 
-type CardState = "running" | "checking" | "ready" | "expired" | "unknown";
+type CardState = "running" | "checking" | "ready" | "expired" | "banned" | "check_failed" | "unknown";
 
-function cardState(account: Account, isRunning: boolean, isChecking: boolean): CardState {
+function cardState(account: Account, isRunning: boolean, isChecking: boolean, checkError?: string): CardState {
   if (isRunning) return "running";
   if (isChecking) return "checking";
+  if (checkError) return "check_failed";
+  if (account.cookie_status === "Banned") return "banned";
   if (account.cookie_status === "Valid") return "ready";
   if (account.cookie_status === "Expired") return "expired";
   return "unknown";
 }
 
 const STATE_COLOR: Record<CardState, string> = {
-  running: "var(--green)", checking: "#FBBF24", ready: "var(--green)", expired: "var(--red)", unknown: "var(--t3)",
+  running: "var(--green)", checking: "#FBBF24", ready: "var(--green)", expired: "var(--red)", banned: "var(--red)", check_failed: "#FB923C", unknown: "var(--t3)",
 };
 
 /* ── Account Card ── */
 function AccountCard({
   account, viewMode, isLaunching, launchState, isRunning, onRetryLaunch, isSelected, isCopied,
-  isDraggable, isChecking, anySelected, lastPlaceId,
+  isDraggable, isChecking, checkError, anySelected, lastPlaceId,
   onToggleSelect, onToggleFav, onRemove, onLaunch, onLaunchGame, onOpenUtilities, onValidate, onRelogin,
   onCopyUsername,
   onDragStart, onDragOver, onDrop, onOpenDetails,
@@ -1481,6 +1567,8 @@ function AccountCard({
   isEditingNotes?: boolean; editingNotesText?: string; isDraggable: boolean;
   /** Login check in progress for this account. */
   isChecking?: boolean;
+  /** Transient error from the latest login check (rate-limit, network, 403, etc.). */
+  checkError?: string;
   /** Any account selected → always show checkboxes. */
   anySelected?: boolean;
   /** Place ID of the game this account last played (for its icon). */
@@ -1502,14 +1590,17 @@ function AccountCard({
   const { t } = useLanguage();
   const [hovered, setHovered] = useState(false);
   const isList = viewMode === "list";
-  const state = cardState(account, isRunning, !!isChecking);
+  const state = cardState(account, isRunning, !!isChecking, checkError);
   const color = STATE_COLOR[state];
   const lastPlayed = relativeTime(account.last_launched_at, t);
+  const statusHint = checkError || account.status_reason || "";
   const statusText =
     state === "running" ? t("acc_status_playing")
     : state === "checking" ? t("acc_status_checking")
+    : state === "banned" ? (account.status_reason ? `${t("acc_status_banned")} · ${account.status_reason}` : t("acc_status_banned"))
+    : state === "check_failed" ? `${t("acc_status_check_failed")} · ${checkError}`
     : state === "ready" ? t("acc_status_ready") + (lastPlayed ? ` · ${t("acc_played")} ${lastPlayed}` : "")
-    : state === "expired" ? t("accp_status_expired")
+    : state === "expired" ? (account.status_reason || t("accp_status_expired"))
     : t("acc_status_unknown");
 
   const savedGameName = account.default_game_name || (account.default_place_id ? `Place ${account.default_place_id}` : account.last_played_game);
@@ -1517,7 +1608,7 @@ function AccountCard({
   const isValid = account.cookie_status === "Valid";
   const canLaunch = isValid && !isLaunching;
   const showCheckbox = hovered || isSelected || !!anySelected;
-  const dimmed = state === "expired";
+  const dimmed = state === "expired" || state === "banned";
 
   const iconBtn: React.CSSProperties = {
     width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center",
@@ -1576,7 +1667,10 @@ function AccountCard({
   const statusLine = launchState?.phase
     ? <AccountLaunchStatus account={account} state={launchState} running={isRunning} onRetry={onRetryLaunch} />
     : (
-      <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, fontWeight: 700, color, minWidth: 0 }}>
+      <div
+        title={statusHint || statusText}
+        style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, fontWeight: 700, color, minWidth: 0 }}
+      >
         {state === "checking" && <LoaderIcon size={11} style={{ animation: "spin 1s linear infinite" }} />}
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{statusText}</span>
       </div>
@@ -1593,13 +1687,18 @@ function AccountCard({
         <LoaderIcon size={12} style={{ animation: "spin 1s linear infinite" }} /> {t("checking")}
       </button>;
     }
+    if (state === "banned") {
+      return <button onClick={onValidate} className="acct-launch" title={statusHint || t("acc_status_banned")} style={{ ...base, border: "1px solid rgba(248,113,113,0.35)", background: "var(--red-dim)", color: "var(--red)", cursor: "pointer" }}>
+        <RefreshIcon size={12} /> {t("accp_check_login")}
+      </button>;
+    }
     if (state === "expired") {
-      return <button onClick={onRelogin} className="acct-launch" title={t("accp_relogin_tip")} style={{ ...base, border: "1px solid rgba(248,113,113,0.35)", background: "var(--red-dim)", color: "var(--red)", cursor: "pointer" }}>
+      return <button onClick={onRelogin} className="acct-launch" title={statusHint || t("accp_relogin_tip")} style={{ ...base, border: "1px solid rgba(248,113,113,0.35)", background: "var(--red-dim)", color: "var(--red)", cursor: "pointer" }}>
         <KeyIcon size={12} /> {t("accp_relogin")}
       </button>;
     }
-    if (state === "unknown") {
-      return <button onClick={onValidate} className="acct-launch" title={t("acc_recheck")} style={{ ...base, border: "1px solid var(--g10)", background: "var(--g04)", color: "var(--t1)", cursor: "pointer" }}>
+    if (state === "check_failed" || state === "unknown") {
+      return <button onClick={onValidate} className="acct-launch" title={statusHint || t("acc_recheck")} style={{ ...base, border: "1px solid var(--g10)", background: "var(--g04)", color: "var(--t1)", cursor: "pointer" }}>
         <ShieldCheckIcon size={12} /> {t("accp_check_login")}
       </button>;
     }
@@ -1668,7 +1767,7 @@ function AccountCard({
   const shell: React.CSSProperties = {
     position: "relative",
     background: isSelected ? "color-mix(in srgb, var(--accent) 8%, transparent)" : hovered ? "var(--g03)" : "var(--g02)",
-    border: `1px solid ${isSelected ? "color-mix(in srgb, var(--accent) 45%, transparent)" : state === "expired" ? "rgba(248,113,113,0.18)" : hovered ? "var(--g10)" : "var(--g05)"}`,
+    border: `1px solid ${isSelected ? "color-mix(in srgb, var(--accent) 45%, transparent)" : (state === "expired" || state === "banned") ? "rgba(248,113,113,0.18)" : state === "check_failed" ? "rgba(251,146,60,0.28)" : hovered ? "var(--g10)" : "var(--g05)"}`,
     transition: "border-color .15s, background .15s",
     cursor: isDraggable ? "grab" : "default",
   };

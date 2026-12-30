@@ -225,7 +225,7 @@ export const LaunchBar: FC<{
               <div
                 onClick={e => e.stopPropagation()}
                 style={{
-                  position: "absolute", bottom: "calc(100% + 10px)", right: 0, width: 380, zIndex: 9999,
+                  position: "absolute", bottom: "calc(100% + 10px)", right: 0, width: 380, zIndex: 40,
                   background: "var(--modal-bg)", backdropFilter: "blur(16px)", border: "1px solid var(--modal-border)",
                   borderRadius: 14, padding: 16, boxShadow: "0 -12px 40px rgba(0,0,0,.45)",
                   display: "flex", flexDirection: "column", gap: 12,

@@ -1036,6 +1036,11 @@ const strings: Record<string, string> = {
   ui_loading: "Đang tải…",
   ui_last_game_played: "Trò chơi gần nhất",
   ui_account_information: "Thông tin tài khoản",
+  acc_status_banned: "Bị cấm / Bị kiểm duyệt",
+  acc_status_check_failed: "Kiểm tra thất bại",
+  accp_banned: "bị cấm",
+  accp_check_login_sub: "Kiểm tra xem đăng nhập này còn hoạt động không",
+  expired_suffix: "hết hạn",
 };
 
 export default strings;

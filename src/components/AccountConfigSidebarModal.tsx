@@ -310,7 +310,7 @@ export const AccountConfigSidebarModal: FC<{
                 {account.display_name || account.username}
               </div>
               <div style={{ fontSize: 9.5, color: statusColor, fontWeight: 700 }}>
-                {account.cookie_status.toUpperCase()}
+                {(account.cookie_status === "Banned" ? t("acc_status_banned") : account.cookie_status).toUpperCase()}
               </div>
             </div>
           </div>
@@ -405,8 +405,19 @@ export const AccountConfigSidebarModal: FC<{
                 </div>
                 <div style={{ fontSize: 11, display: "flex", justifyContent: "space-between", color: "var(--t2)" }}>
                   <span style={{ color: "var(--t3)" }}>{t("ui_cookie_health")}</span>
-                  <span style={{ color: statusColor, fontWeight: 800 }}>{account.cookie_status}</span>
+                  <span style={{ color: statusColor, fontWeight: 800 }}>
+                    {account.cookie_status === "Banned" ? t("acc_status_banned") : account.cookie_status}
+                  </span>
                 </div>
+                {account.status_reason && (
+                  <div style={{
+                    fontSize: 10.5, lineHeight: 1.45, color: "var(--red)",
+                    background: "rgba(248,113,113,0.08)", border: "1px solid rgba(248,113,113,0.22)",
+                    borderRadius: 7, padding: "6px 8px", overflowWrap: "anywhere",
+                  }}>
+                    {account.status_reason}
+                  </div>
+                )}
               </div>
 
               <div style={{ display: "flex", gap: 16, marginTop: 4 }}>

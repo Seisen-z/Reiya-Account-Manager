@@ -61,7 +61,7 @@ export function AddAccountDisclosure({
             transition={{ type: "spring", bounce: 0.15, duration: 0.3 }}
             onClick={e => e.stopPropagation()}
             style={{
-              position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 9999,
+              position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 40,
               transformOrigin: "top right",
               width: 280, borderRadius: 16, padding: 4,
               background: "var(--modal-bg)", backdropFilter: "blur(16px)",

@@ -40,6 +40,20 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.5.1", date: "2026-12-30", title: "Account check hints, header layering and stability fixes",
+    changes: [
+      { kind: "improved", text: "Account checks now tell you why a check failed: banned or moderated (with Roblox moderation details when available), expired cookie, rate-limited (HTTP 429), refused (HTTP 403), or offline/timed out." },
+      { kind: "improved", text: "Bulk login checks on Home and Accounts now space requests to avoid rate limits and show a clear summary breakdown of ready, expired, banned, and failed accounts." },
+      { kind: "improved", text: "Right-clicking an account on Home now separates Check login and Re-login into distinct actions." },
+      { kind: "improved", text: "Cleaned up the Account Generator by removing the unused VLM and audio captcha solver while keeping signup autofill and verification handling intact." },
+      { kind: "fixed", text: "The top bar and its dropdown menus no longer appear behind the Accounts page header or page menus." },
+      { kind: "fixed", text: "Fixed account slot usage overlapping the Accounts toolbar, and moved toasts below the top bar window buttons." },
+      { kind: "fixed", text: "Background health checks on Home now sync updated statuses immediately across the header badge, sidebar, and launch checks." },
+      { kind: "fixed", text: "Open Account Details and Account Settings modals now update live after re-checking a login or saving changes." },
+      { kind: "fixed", text: "Fixed missing card keys on the Accounts page and async event listener cleanup when switching pages." },
+    ],
+  },
+  {
     version: "1.5.0", date: "2026-12-23", title: "Major update: launch groups, quick search and safer accounts",
     changes: [
       { kind: "new", text: "Launch groups: save accounts, a game and a private server together, and start them all with one click from Home." },

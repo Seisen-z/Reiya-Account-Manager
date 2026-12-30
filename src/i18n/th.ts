@@ -1036,6 +1036,11 @@ const strings: Record<string, string> = {
   ui_loading: "กำลังโหลด…",
   ui_last_game_played: "เกมที่เล่นล่าสุด",
   ui_account_information: "ข้อมูลบัญชี",
+  acc_status_banned: "ถูกแบน / ถูกระงับ",
+  acc_status_check_failed: "ตรวจสอบไม่สำเร็จ",
+  accp_banned: "ถูกแบน",
+  accp_check_login_sub: "ตรวจสอบว่าการเข้าสู่ระบบนี้ยังใช้งานได้หรือไม่",
+  expired_suffix: "หมดอายุ",
 };
 
 export default strings;

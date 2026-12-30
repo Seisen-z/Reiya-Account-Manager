@@ -50,6 +50,8 @@ export const AccountsHeaderBar: FC<{
   needsLoginCount?: number;
   /** Accounts whose login is certainly expired. */
   expiredCount?: number;
+  /** Accounts flagged as banned or moderated on Roblox. */
+  bannedCount?: number;
   /** Logs every expired account in again, one after another. */
   onFixLogins?: () => void;
   /** Show only accounts that need a login (filter). */
@@ -67,7 +69,7 @@ export const AccountsHeaderBar: FC<{
   onCustomLogin?: () => void;
 }> = ({
   t, totalCount, usedSlots, slotPlan, validCount, online, selectedCount,
-  needsLoginCount = 0, expiredCount = 0, onFixLogins, onShowNeedsLogin, needsLoginActive,
+  needsLoginCount = 0, expiredCount = 0, bannedCount = 0, onFixLogins, onShowNeedsLogin, needsLoginActive,
   addMenu, setAddMenu, addMenuRef,
   onImportClick, onExportClick,
   onManualLogin, onUserPass, onOpenCookieMenu, onCookiesFile,
@@ -85,7 +87,7 @@ export const AccountsHeaderBar: FC<{
   }, [backupOpen]);
 
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 16 }}>
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 16, marginBottom: 16 }}>
       <div style={{ flex: 1, minWidth: 0 }}>
         <h1 style={{ fontSize: 20, fontWeight: 900, letterSpacing: "-0.02em", color: "var(--t1)", margin: 0 }}>
           {t("accounts_manager_title")}
@@ -93,6 +95,11 @@ export const AccountsHeaderBar: FC<{
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
           <Pill><UserIcon size={12} /> {totalCount} {t("accp_total")}</Pill>
           <Pill tone="green"><ShieldCheckIcon size={12} /> {validCount} {t("accp_ready")}</Pill>
+          {bannedCount > 0 && (
+            <Pill tone="red" onClick={onShowNeedsLogin} active={needsLoginActive} title={t("acc_status_banned")}>
+              <AlertTriangleIcon size={12} /> {bannedCount} {t("accp_banned")}
+            </Pill>
+          )}
           {needsLoginCount > 0 && (
             <Pill tone="red" onClick={onShowNeedsLogin} active={needsLoginActive} title={t("accp_needs_login_tip")}>
               <AlertTriangleIcon size={12} /> {needsLoginCount} {t("accp_needs_login")}
@@ -113,7 +120,7 @@ export const AccountsHeaderBar: FC<{
         </div>
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 10, flexShrink: 0 }}>
         {/* Backup menu: import / export */}
         <div ref={backupRef} style={{ position: "relative" }}>
           <button
@@ -129,7 +136,7 @@ export const AccountsHeaderBar: FC<{
               role="menu"
               onClick={e => e.stopPropagation()}
               style={{
-                position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 9999, width: 250,
+                position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 40, width: 250,
                 background: "var(--modal-bg)", backdropFilter: "blur(16px)", border: "1px solid var(--modal-border)",
                 borderRadius: 12, padding: 4, boxShadow: "0 12px 36px rgba(0,0,0,.4)",
               }}
@@ -158,24 +165,24 @@ export const AccountsHeaderBar: FC<{
         </div>
 
         {/* Add Account */}
-        <div ref={addMenuRef} style={{ position: "relative", zIndex: 999 }}>
-          <AddAccountDisclosure
-            open={addMenu}
-            onOpenChange={setAddMenu}
-            label={t("add_account")}
-            title={t("add_account")}
-            actions={[
-              { icon: <KeyIcon size={20} />, label: t("manual_login_title"), sub: t("manual_login_sub"), onClick: onManualLogin },
-              { icon: <UserIcon size={20} />, label: t("user_pass_combo"), sub: t("user_pass_sub"), onClick: onUserPass },
-              { icon: <CopyIcon size={20} />, label: t("clipboard_cookie"), sub: t("cookie_sub"), onClick: onOpenCookieMenu },
-              { icon: <FileTextIcon size={20} />, label: t("bulk_cookies"), sub: t("cookies_file_sub"), onClick: onCookiesFile },
-            ]}
-            disabled={slots.full}
-            disabledReason={slots.reason}
-          />
-          <div style={{ position: "absolute", top: "100%", right: 0, whiteSpace: "nowrap" }}>
-            <AccountSlotUsage used={usedSlots} {...slotPlan} />
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
+          <div ref={addMenuRef} style={{ position: "relative", zIndex: 40 }}>
+            <AddAccountDisclosure
+              open={addMenu}
+              onOpenChange={setAddMenu}
+              label={t("add_account")}
+              title={t("add_account")}
+              actions={[
+                { icon: <KeyIcon size={20} />, label: t("manual_login_title"), sub: t("manual_login_sub"), onClick: onManualLogin },
+                { icon: <UserIcon size={20} />, label: t("user_pass_combo"), sub: t("user_pass_sub"), onClick: onUserPass },
+                { icon: <CopyIcon size={20} />, label: t("clipboard_cookie"), sub: t("cookie_sub"), onClick: onOpenCookieMenu },
+                { icon: <FileTextIcon size={20} />, label: t("bulk_cookies"), sub: t("cookies_file_sub"), onClick: onCookiesFile },
+              ]}
+              disabled={slots.full}
+              disabledReason={slots.reason}
+            />
           </div>
+          <AccountSlotUsage used={usedSlots} {...slotPlan} />
         </div>
       </div>
     </div>

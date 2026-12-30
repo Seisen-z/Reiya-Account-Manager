@@ -1347,6 +1347,10 @@ const strings: Record<string, string> = {
   ui_loading: "読み込み中…",
   ui_last_game_played: "最後にプレイしたゲーム",
   ui_account_information: "アカウント情報",
+  acc_status_banned: "BAN・モデレーション済み",
+  acc_status_check_failed: "確認に失敗",
+  accp_banned: "BAN済み",
+  accp_check_login_sub: "このログインが有効か確認する",
 };
 
 export default strings;

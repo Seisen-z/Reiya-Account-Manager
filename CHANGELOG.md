@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.5.1 - 2026-12-30 - Account check hints, header layering and stability fixes
+
+### Improved
+- Account checks now tell you **why** a check failed instead of a generic error: whether an account is **banned or moderated** (including Roblox moderation details when available), the **cookie expired (HTTP 401)**, Roblox **rate-limited** the check (HTTP 429), refused the session (HTTP 403), or couldn't be reached due to a network/timeout issue.
+- Bulk login checks on Home and Accounts now space requests slightly to avoid rate limits and show a clear summary breakdown (ready, expired, banned, and failed checks).
+- Right-clicking an account on Home now offers separate **Check login** and **Re-login** actions.
+- Removed the unused VLM and audio captcha solver from the Account Generator, keeping the signup form autofill and verification flow lean and reliable.
+
+### Fixed
+- The top navigation bar and its dropdown menus no longer render behind the Accounts page header or page dropdowns.
+- Account cards and the account slot usage bar on the Accounts page no longer overlap the toolbar, and toast notifications no longer cover the window controls.
+- Background health checks on Home now sync updated account statuses immediately so the header badge, sidebar, and launch checks always agree.
+- Re-checking a login or saving notes while an account's Details or Settings modal is open now updates the open modal right away instead of showing stale info.
+- Fixed a missing list key on account cards that could cause wrong card state when sorting, filtering, or removing accounts.
+- Fixed event listener cleanup leaks when switching pages quickly.
+
 ## v1.5.0 - 2026-12-23 - Major update: launch groups, quick search and safer accounts
 
 ### Added

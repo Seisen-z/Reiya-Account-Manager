@@ -1036,6 +1036,11 @@ const strings: Record<string, string> = {
   ui_loading: "Naglo-load…",
   ui_last_game_played: "Huling nilarong laro",
   ui_account_information: "Impormasyon ng account",
+  acc_status_banned: "Na-ban / Na-moderate",
+  acc_status_check_failed: "Nabigo ang pagsusuri",
+  accp_banned: "na-ban",
+  accp_check_login_sub: "Suriin kung gumagana pa ang login na ito",
+  expired_suffix: "nag-expire",
 };
 
 export default strings;

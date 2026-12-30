@@ -7,33 +7,44 @@ import { Account, timeAgo } from "../pages/Home";
 import Tooltip from "./ui/Tooltip";
 import { accountSlotsFull, useAccountPlan } from "../lib/useAccountPlan";
 
-type Health = "checking" | "valid" | "invalid" | "unknown";
+type Health = "checking" | "valid" | "invalid" | "banned" | "error" | "unknown";
 
-/** One plain-language status for an account, e.g. "Ready", "Login expired", "Playing · Doors". */
-function accountStatus(account: Account, isActive: boolean, activeGame: string | undefined, checking: boolean, health: Health, t: (k: string) => string) {
-  if (isActive) return { color: "var(--green)", text: activeGame ? `${t("acc_status_playing")} · ${activeGame}` : t("acc_status_playing"), pulse: true };
-  if (checking || health === "checking") return { color: "#FBBF24", text: t("acc_status_checking"), pulse: false };
+/** One plain-language status for an account, e.g. "Ready", "Banned / Moderated", "Login expired", "Playing · Doors". */
+function accountStatus(account: Account, isActive: boolean, activeGame: string | undefined, checking: boolean, health: Health, checkError: string | undefined, t: (k: string) => string) {
+  if (isActive) return { color: "var(--green)", text: activeGame ? `${t("acc_status_playing")} · ${activeGame}` : t("acc_status_playing"), pulse: true, tip: "" };
+  if (checking || health === "checking") return { color: "#FBBF24", text: t("acc_status_checking"), pulse: false, tip: "" };
+  if (health === "error" || checkError) {
+    const reason = checkError || "";
+    return { color: "#FB923C", text: reason ? `${t("acc_status_check_failed")} · ${reason}` : t("acc_status_check_failed"), pulse: false, tip: reason };
+  }
+  if (health === "banned" || (account.cookie_status === "Banned" && health !== "valid")) {
+    const reason = account.status_reason || "";
+    return { color: "var(--red)", text: reason ? `${t("acc_status_banned")} · ${reason}` : t("acc_status_banned"), pulse: false, tip: reason };
+  }
   // A fresh successful check this session wins over an older saved "Expired".
-  if (health === "invalid" || (account.cookie_status === "Expired" && health !== "valid")) return { color: "var(--red)", text: t("acc_status_expired"), pulse: false };
+  if (health === "invalid" || (account.cookie_status === "Expired" && health !== "valid")) {
+    const reason = account.status_reason || "";
+    return { color: "var(--red)", text: t("acc_status_expired"), pulse: false, tip: reason };
+  }
   if (account.cookie_status === "Valid" || health === "valid") {
     const last = account.last_launched_at ? new Date(account.last_launched_at) : null;
     const lastText = last && !isNaN(last.getTime()) ? ` · ${t("acc_played")} ${timeAgo(last, t)}` : "";
-    return { color: "var(--green)", text: t("acc_status_ready") + lastText, pulse: false };
+    return { color: "var(--green)", text: t("acc_status_ready") + lastText, pulse: false, tip: "" };
   }
-  return { color: "var(--t3)", text: t("acc_status_unknown"), pulse: false };
+  return { color: "var(--t3)", text: t("acc_status_unknown"), pulse: false, tip: "" };
 }
 
-function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame, isSelected, isChecked, showCheckbox, onToggleCheck, checking, health, onCheck, onSelect, onDoubleClick, onContextMenu, onToggleFav }: {
+function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame, isSelected, isChecked, showCheckbox, onToggleCheck, checking, health, checkError, onCheck, onSelect, onDoubleClick, onContextMenu, onToggleFav }: {
   account: Account; launchState?: LaunchFeedback; onRetryLaunch: () => void; isActive: boolean; activeGame?: string;
   isSelected: boolean; isChecked: boolean; showCheckbox: boolean; onToggleCheck: () => void;
-  checking: boolean; health: Health;
+  checking: boolean; health: Health; checkError?: string;
   onCheck: () => void; onSelect: () => void; onDoubleClick: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
   onToggleFav: () => void;
 }) {
   const [hov, setHov] = useState(false);
   const { t } = useLanguage();
-  const status = accountStatus(account, isActive, activeGame, checking, health, t);
+  const status = accountStatus(account, isActive, activeGame, checking, health, checkError, t);
   const launchPhase = launchState?.phase;
   const checkboxVisible = showCheckbox || hov || isChecked;
 
@@ -41,7 +52,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
     <div
       onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
       onClick={onSelect} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
-      title={t("acc_row_hint")}
+      title={status.tip ? `${status.tip}\n${t("acc_row_hint")}` : t("acc_row_hint")}
       className="acc-row"
       style={{
         position: "relative", display: "flex", alignItems: "center", gap: 10,
@@ -166,6 +177,7 @@ export const AccountSidebar: FC<{
   onReorder?: (srcId: number, targetId: number) => void;
   checkingCookie: Record<number, boolean>;
   healthStatus: Record<number, Health>;
+  checkErrors?: Record<number, string>;
   onCheckCookie: (userId: number) => void;
   onSelectAccount: (userId: number) => void;
   onQuickLaunchAccount: (userId: number) => void;
@@ -176,7 +188,7 @@ export const AccountSidebar: FC<{
   accounts, loading, accSearch, setAccSearch, accGroups, accGroup, setAccGroup, accFilter, setAccFilter,
   groupedAccounts, activeUserIds, activeGames, launchFeedback, onRetryLaunch, selAccount, multiSelected, onToggleCheck,
   onClearChecked, onCheckAll, onReorder,
-  checkingCookie, healthStatus, onCheckCookie, onSelectAccount, onQuickLaunchAccount,
+  checkingCookie, healthStatus, checkErrors, onCheckCookie, onSelectAccount, onQuickLaunchAccount,
   onAccountContextMenu, onToggleFavorite, setAddMenu,
 }) => {
   const { t } = useLanguage();
@@ -233,6 +245,7 @@ export const AccountSidebar: FC<{
       onToggleCheck={() => onToggleCheck(a.user_id)}
       checking={!!checkingCookie[a.user_id]}
       health={healthStatus[a.user_id] ?? "unknown"}
+      checkError={checkErrors?.[a.user_id]}
       onCheck={() => onCheckCookie(a.user_id)}
       onSelect={() => onSelectAccount(a.user_id)}
       onDoubleClick={() => onQuickLaunchAccount(a.user_id)}

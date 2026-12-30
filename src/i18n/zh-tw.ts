@@ -1036,6 +1036,11 @@ const strings: Record<string, string> = {
   ui_loading: "載入中…",
   ui_last_game_played: "上次玩的遊戲",
   ui_account_information: "帳號資訊",
+  acc_status_banned: "已封鎖 / 受限",
+  acc_status_check_failed: "檢查失敗",
+  accp_banned: "已封鎖",
+  accp_check_login_sub: "驗證此登入是否仍然有效",
+  expired_suffix: "已過期",
 };
 
 export default strings;

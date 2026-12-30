@@ -1036,6 +1036,11 @@ const strings: Record<string, string> = {
   ui_loading: "Laden…",
   ui_last_game_played: "Laatst gespeelde spel",
   ui_account_information: "Accountinformatie",
+  acc_status_banned: "Verbannen / Gemodereerd",
+  acc_status_check_failed: "Controle mislukt",
+  accp_banned: "verbannen",
+  accp_check_login_sub: "Controleren of deze login nog werkt",
+  expired_suffix: "verlopen",
 };
 
 export default strings;

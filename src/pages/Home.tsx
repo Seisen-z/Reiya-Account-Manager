@@ -32,7 +32,7 @@ import { LaunchBar } from "../components/LaunchBar";
 import { LaunchGroupDialog, LaunchGroups } from "../components/LaunchGroups";
 import { useLaunchGroups, type LaunchGroup } from "../lib/launchGroups";
 import { explainLaunchError, type LaunchFix } from "../lib/launchErrors";
-import { openLoginWindow } from "../lib/relogin";
+import { openLoginWindow, useRelogin } from "../lib/relogin";
 import { useRemoveAccounts } from "../lib/useRemoveAccounts";
 import { useToast } from "../components/Toast";
 import { PinnedGamesSection } from "../components/PinnedGamesSection";
@@ -51,6 +51,7 @@ export interface Account {
   avatar_url: string;
   is_favorite: boolean;
   cookie_status: string;
+  status_reason?: string | null;
   last_launched_at: string | null;
   last_played_game: string;
   notes: string;
@@ -240,17 +241,42 @@ export default function Home() {
     if (bulkChecking) return;
     setBulkChecking(true);
     setCookieCheckError(false);
-    let invalidCount = 0;
+    let okCount = 0;
+    let expiredCount = 0;
+    let bannedCount = 0;
+    let failedCount = 0;
+    let firstError = "";
     try {
-      for (const acc of accounts) {
-        const updated = await handleCheckCookie(acc.user_id);
-        if (updated && updated.cookie_status !== "Valid") invalidCount++;
+      for (let i = 0; i < accounts.length; i++) {
+        if (i > 0) await new Promise(r => setTimeout(r, 250));
+        const acc = accounts[i];
+        const res = await handleCheckCookie(acc.user_id, true);
+        if (res.account) {
+          if (res.account.cookie_status === "Valid") okCount++;
+          else if (res.account.cookie_status === "Banned") bannedCount++;
+          else expiredCount++;
+        } else {
+          failedCount++;
+          if (!firstError && res.error) firstError = res.error;
+        }
+      }
+      const parts = [t("ui_of_logins_working").replace("{1}", String(okCount)).replace("{2}", String(accounts.length))];
+      if (expiredCount > 0) parts.push(`${expiredCount} ${t("expired_suffix")}`);
+      if (bannedCount > 0) parts.push(`${bannedCount} ${t("accp_banned")}`);
+      if (failedCount > 0) parts.push(`${failedCount} ${t("acc_status_check_failed").toLowerCase()}`);
+      const summary = parts.join(" · ");
+      if (bannedCount > 0 || failedCount > 0) {
+        toast.warning(firstError ? `${summary} (${firstError})` : summary);
+      } else if (expiredCount > 0) {
+        toast.warning(summary);
+      } else {
+        toast.success(summary);
       }
     } catch (e) {
       console.error(e);
     } finally {
       setBulkChecking(false);
-      setCookieCheckError(invalidCount > 0);
+      setCookieCheckError(expiredCount > 0 || bannedCount > 0 || failedCount > 0);
     }
   };
 
@@ -307,14 +333,19 @@ export default function Home() {
   const [privateServerInput, setPrivateServerInput] = useState("");
   const [deleteConfirmModal, setDeleteConfirmModal] = useState<{ placeId: string, name: string } | null>(null);
 
-  // Account Configuration Sidebar Modal State
-  const [configSidebarAccount, setConfigSidebarAccount] = useState<Account | null>(null);
+  // Account Configuration Sidebar Modal State (keyed by ID so live checks/edits reflect immediately)
+  const [configSidebarUserId, setConfigSidebarUserId] = useState<number | null>(null);
+  const configSidebarAccount = useMemo(
+    () => (configSidebarUserId !== null ? accounts.find(a => a.user_id === configSidebarUserId) ?? null : null),
+    [accounts, configSidebarUserId],
+  );
 
   // Dump Details Modal State
   const [dumpAccount, setDumpAccount] = useState<Account | null>(null);
 
-  // Health check status per account
-  const [healthStatus, setHealthStatus] = useState<Record<number, "checking" | "valid" | "invalid" | "unknown">>({});
+  // Health check status & transient check error per account
+  const [healthStatus, setHealthStatus] = useState<Record<number, "checking" | "valid" | "invalid" | "banned" | "error" | "unknown">>({});
+  const [checkErrors, setCheckErrors] = useState<Record<number, string>>({});
   const healthCheckedRef = useRef(false);
 
   // Group modal
@@ -327,6 +358,7 @@ export default function Home() {
   const [accGroup,   setAccGroup]   = useState<string | null>(null);
   const toast = useToast();
   const showToast = useCallback((msg: string, type: "success" | "error" | "info" = "info") => toast[type](msg), [toast]);
+  const relogin = useRelogin();
   const removeAccounts = useRemoveAccounts();
 
   const [launchHistory, pushLaunch] = useLaunchHistory();
@@ -406,10 +438,11 @@ export default function Home() {
     load();
 
     // Listen for session status changes to reload statistics and sessions dynamically
+    let active = true;
     let unlisten: (() => void) | null = null;
     let unlistenAccounts: (() => void) | null = null;
     const setupListener = async () => {
-      unlisten = await listen("session-status-changed", () => {
+      const u1 = await listen("session-status-changed", () => {
         Promise.all([
           invoke<Session[]>("get_live_sessions").catch(() => []),
           invoke<EventEntry[]>("get_event_log").catch(() => []),
@@ -422,9 +455,14 @@ export default function Home() {
           setRecentGames(recents);
         });
       });
-      unlistenAccounts = await listen("accounts-updated", () => {
+      if (!active) { u1(); return; }
+      unlisten = u1;
+
+      const u2 = await listen("accounts-updated", () => {
         refreshAccounts();
       });
+      if (!active) { u2(); return; }
+      unlistenAccounts = u2;
     };
     setupListener();
 
@@ -469,6 +507,7 @@ export default function Home() {
     document.addEventListener("keydown", handleKey);
 
     return () => {
+      active = false;
       clearInterval(interval);
       if (unlisten) unlisten();
       if (unlistenAccounts) unlistenAccounts();
@@ -554,13 +593,17 @@ export default function Home() {
 
   // Tray: when user clicks an account in the system tray, select it
   useEffect(() => {
+    let active = true;
     let unlisten: (() => void) | null = null;
     listen<number>("tray-account-selected", (event) => {
       setSelAccount(event.payload);
       localStorage.setItem("reiya_last_account", String(event.payload));
       setLaunchIssue(null);
-    }).then(fn => { unlisten = fn; });
-    return () => { if (unlisten) unlisten(); };
+    }).then(fn => {
+      if (!active) fn();
+      else unlisten = fn;
+    });
+    return () => { active = false; if (unlisten) unlisten(); };
   }, []);
 
   // Background health check — runs once when accounts first load
@@ -578,12 +621,24 @@ export default function Home() {
       for (let acc = queue.shift(); acc; acc = queue.shift()) {
         const userId = acc.user_id;
         try {
-          // "Valid" | "Expired" | "Unknown" (Roblox couldn't be asked; the saved status is kept).
-          const status = String(await invoke<string>("check_account_health", { userId })).toLowerCase();
-          const health = status === "valid" ? "valid" : status === "expired" || status === "invalid" ? "invalid" : "unknown";
-          setHealthStatus(prev => ({ ...prev, [userId]: health }));
-        } catch {
-          setHealthStatus(prev => ({ ...prev, [userId]: "unknown" }));
+          const res = await invoke<{ account: Account; check_error: string | null }>("check_account_health", { userId });
+          setAccounts(prev => {
+            const next = prev.map(a => a.user_id === userId ? res.account : a);
+            homeCache.accounts = next;
+            return next;
+          });
+          if (res.check_error) {
+            setCheckErrors(prev => ({ ...prev, [userId]: res.check_error! }));
+            setHealthStatus(prev => ({ ...prev, [userId]: "error" }));
+          } else {
+            setCheckErrors(prev => { if (!(userId in prev)) return prev; const n = { ...prev }; delete n[userId]; return n; });
+            const st = res.account.cookie_status.toLowerCase();
+            const health = st === "valid" ? "valid" : st === "banned" ? "banned" : st === "expired" || st === "invalid" ? "invalid" : "unknown";
+            setHealthStatus(prev => ({ ...prev, [userId]: health }));
+          }
+        } catch (err) {
+          setCheckErrors(prev => ({ ...prev, [userId]: String(err) }));
+          setHealthStatus(prev => ({ ...prev, [userId]: "error" }));
         }
       }
     };
@@ -591,13 +646,13 @@ export default function Home() {
     for (let i = 0; i < workers; i++) void worker();
   }, [accounts.length]);
 
-  // A login check that found an account expired saves "Expired". If the saved status later says
-  // "Valid" again (the account was logged in again), that old result no longer applies.
+  // A login check that found an account expired/banned/failed saves its state. If the saved
+  // status later says "Valid" again (the account was logged in again), clear the old failure.
   useEffect(() => {
     setHealthStatus(prev => {
       let next = prev;
       for (const acc of accounts) {
-        if (acc.cookie_status === "Valid" && prev[acc.user_id] === "invalid") {
+        if (acc.cookie_status === "Valid" && (prev[acc.user_id] === "invalid" || prev[acc.user_id] === "banned")) {
           if (next === prev) next = { ...prev };
           delete next[acc.user_id];
         }
@@ -1016,17 +1071,36 @@ export default function Home() {
 
 
 
-  const handleCheckCookie = async (userId: number): Promise<Account | undefined> => {
+  const handleCheckCookie = async (userId: number, quiet = false): Promise<{ account?: Account; error?: string }> => {
     setCheckingCookie(prev => ({ ...prev, [userId]: true }));
+    setCheckErrors(prev => { if (!(userId in prev)) return prev; const n = { ...prev }; delete n[userId]; return n; });
     try {
       const updated = await invoke<Account>("validate_cookie", { userId });
-      setAccounts(prev => prev.map(a => a.user_id === userId ? updated : a));
+      setAccounts(prev => {
+        const next = prev.map(a => a.user_id === userId ? updated : a);
+        homeCache.accounts = next;
+        return next;
+      });
       // The re-check replaces any earlier startup result for this account.
-      setHealthStatus(prev => ({ ...prev, [userId]: updated.cookie_status === "Valid" ? "valid" : "invalid" }));
+      const nextHealth = updated.cookie_status === "Valid" ? "valid" : updated.cookie_status === "Banned" ? "banned" : "invalid";
+      setHealthStatus(prev => ({ ...prev, [userId]: nextHealth }));
       setEvents(await invoke<EventEntry[]>("get_event_log").catch(() => []));
-      return updated;
-    } catch {
-      return undefined;
+      if (!quiet) {
+        if (updated.cookie_status === "Valid") {
+          toast.success(`@${updated.username}: ${t("acc_status_ready")}`);
+        } else if (updated.cookie_status === "Banned") {
+          toast.error(`@${updated.username}: ${updated.status_reason || t("acc_status_banned")}`);
+        } else {
+          toast.warning(`@${updated.username}: ${updated.status_reason || t("accp_status_expired")}`);
+        }
+      }
+      return { account: updated };
+    } catch (err) {
+      const msg = String(err);
+      setCheckErrors(prev => ({ ...prev, [userId]: msg }));
+      setHealthStatus(prev => ({ ...prev, [userId]: "error" }));
+      if (!quiet) toast.error(`${t("acc_recheck")}: ${msg}`);
+      return { error: msg };
     } finally {
       setCheckingCookie(prev => ({ ...prev, [userId]: false }));
     }
@@ -1078,13 +1152,15 @@ export default function Home() {
 
   /** Why the saved login can't be used, or null. Asks Roblox when it was never checked. */
   const loginProblem = async (account: Account): Promise<string | null> => {
-    let status = account.cookie_status;
-    if (status !== "Valid" && status !== "Expired") {
-      const checked = await handleCheckCookie(account.user_id);
-      if (!checked) return "Couldn't reach Roblox.";
-      status = checked.cookie_status;
+    let current = account;
+    if (current.cookie_status !== "Valid" && current.cookie_status !== "Expired" && current.cookie_status !== "Banned") {
+      const checked = await handleCheckCookie(account.user_id, true);
+      if (!checked.account) return checked.error || "Couldn't reach Roblox.";
+      current = checked.account;
     }
-    return status === "Valid" ? null : "Login expired.";
+    if (current.cookie_status === "Valid") return null;
+    if (current.cookie_status === "Banned") return current.status_reason || "Account is banned or moderated on Roblox.";
+    return "Login expired.";
   };
 
   /** Launches one account. Resolves to the error, or null when Roblox is starting. */
@@ -1227,7 +1303,7 @@ export default function Home() {
     }))) return;
     if ((await removeAccounts([{ user_id: userId, username }])).length === 0) return;
     setAccounts(prev => prev.filter(a => a.user_id !== userId));
-    setConfigSidebarAccount(null);
+    setConfigSidebarUserId(null);
     if (selAccount === userId) {
       setSelAccount(null);
       localStorage.removeItem("reiya_last_account");
@@ -1312,6 +1388,7 @@ export default function Home() {
         onToggleCheck={toggleMultiSelect}
         checkingCookie={checkingCookie}
         healthStatus={healthStatus}
+        checkErrors={checkErrors}
         onCheckCookie={handleCheckCookie}
         onSelectAccount={userId => {
           setSelAccount(userId);
@@ -1580,7 +1657,7 @@ export default function Home() {
             sub={t("ui_games_launch")}
             onClick={() => {
               const acc = accountMenu.account;
-              setConfigSidebarAccount(acc);
+              setConfigSidebarUserId(acc.user_id);
               setAccountMenu(null);
             }}
           />
@@ -1638,13 +1715,23 @@ export default function Home() {
             />
           )}
           <DropdownItem
-            icon={<IconSvg><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" /></IconSvg>}
-            label={t("re_login_menu")}
-            sub={t("re_auth_cookie_sub")}
+            icon={<IconSvg><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></IconSvg>}
+            label={t("accp_check_login")}
+            sub={t("accp_check_login_sub")}
             onClick={async () => {
               const acc = accountMenu.account;
               setAccountMenu(null);
               await handleCheckCookie(acc.user_id);
+            }}
+          />
+          <DropdownItem
+            icon={<IconSvg><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" /></IconSvg>}
+            label={t("re_login_menu")}
+            sub={t("re_auth_cookie_sub")}
+            onClick={() => {
+              const acc = accountMenu.account;
+              setAccountMenu(null);
+              void relogin([acc]);
             }}
           />
           <div style={{ height: 1, background: "var(--g08)", margin: "2px 6px" }} />
@@ -1664,7 +1751,7 @@ export default function Home() {
 
       <AccountConfigSidebarModal
         account={configSidebarAccount}
-        onClose={() => setConfigSidebarAccount(null)}
+        onClose={() => setConfigSidebarUserId(null)}
         onRefresh={refreshAccounts}
         onRemoveAccount={(userId, username) => void handleRemoveAccount(userId, username)}
       />

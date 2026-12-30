@@ -1404,6 +1404,10 @@ const en: Record<string, string> = {
   ui_loading: "Loading…",
   ui_last_game_played: "Last game played",
   ui_account_information: "Account Information",
+  acc_status_banned: "Banned / Moderated",
+  acc_status_check_failed: "Check failed",
+  accp_banned: "banned",
+  accp_check_login_sub: "Verify if this login still works",
 };
 
 export default en;

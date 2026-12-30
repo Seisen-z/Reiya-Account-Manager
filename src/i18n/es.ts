@@ -1347,6 +1347,10 @@ const strings: Record<string, string> = {
   ui_loading: "Cargando…",
   ui_last_game_played: "Último juego jugado",
   ui_account_information: "Información de la cuenta",
+  acc_status_banned: "Baneada / Moderada",
+  acc_status_check_failed: "Comprobación fallida",
+  accp_banned: "baneadas",
+  accp_check_login_sub: "Comprobar si esta sesión sigue funcionando",
 };
 
 export default strings;

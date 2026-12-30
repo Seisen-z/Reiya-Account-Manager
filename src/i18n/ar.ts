@@ -1036,6 +1036,11 @@ const strings: Record<string, string> = {
   ui_loading: "جارٍ التحميل…",
   ui_last_game_played: "آخر لعبة",
   ui_account_information: "معلومات الحساب",
+  acc_status_banned: "محظور / خاضع للإشراف",
+  acc_status_check_failed: "فشل الفحص",
+  accp_banned: "محظور",
+  accp_check_login_sub: "التحقق مما إذا كان تسجيل الدخول هذا لا يزال يعمل",
+  expired_suffix: "منتهي الصلاحية",
 };
 
 export default strings;

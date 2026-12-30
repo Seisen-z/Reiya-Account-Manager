@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
 Reiya Account Generator
-Generates Roblox accounts automatically via browser automation + VLM captcha solving.
+Generates Roblox accounts via browser automation.
 Outputs JSON lines to stdout for the Tauri host to parse.
 
-Usage: python generate_accounts.py --count 3 --password MyPass123! [--prefix PREFIX] [--openrouter-key KEY]
+Usage: python generate_accounts.py --count 3 --password MyPass123! [--prefix PREFIX]
 
 JSON output types:
   {"type":"progress","account":N,"of":M,"status":"...","username":"..."}
@@ -101,232 +101,6 @@ def wait_for_verify_link(token: str, timeout: int = 120) -> str | None:
             pass
         time.sleep(5)
     return None
-
-# ── FunCaptcha VLM solver (OpenRouter) ───────────────────────────────────────
-
-_ARKOSE_KEYWORDS = ("arkoselabs", "funcaptcha", "fc/api", "arkose", "enforcement")
-
-def _find_arkose_frame(page):
-    """Return the FunCaptcha iframe frame object, or None."""
-    # Method 1: check all running frames by URL
-    try:
-        for f in (page.get_frames() or []):
-            url = (getattr(f, "url", "") or "").lower()
-            if any(k in url for k in _ARKOSE_KEYWORDS):
-                return f
-    except Exception:
-        pass
-
-    # Method 2: find iframe elements by src attribute
-    try:
-        for iframe_el in (page.eles("tag:iframe") or []):
-            src = (iframe_el.attr("src") or "").lower()
-            if any(k in src for k in _ARKOSE_KEYWORDS):
-                try:
-                    return page.get_frame(iframe_el)
-                except Exception:
-                    pass
-    except Exception:
-        pass
-
-    # Method 3: look for the arkose challenge container div then get its child frame
-    try:
-        for sel in ("[id*='arkose']", "[id*='funcaptcha']", "[class*='captcha']",
-                    "#fc-iframe-wrap", ".fc-iframe-wrap", "[data-testid*='captcha']"):
-            el = page.ele(sel, timeout=2)
-            if el:
-                iframe_el = el.ele("tag:iframe", timeout=2)
-                if iframe_el:
-                    try:
-                        return page.get_frame(iframe_el)
-                    except Exception:
-                        pass
-    except Exception:
-        pass
-
-    return None
-
-
-def _ask_vlm_rotation(image_b64: str, openrouter_key: str) -> int | None:
-    """
-    Send a base64-encoded challenge screenshot to OpenRouter's free VLM.
-    Returns 0-3 (number of clockwise 90° clicks needed), or None on failure.
-    """
-    try:
-        import openai
-        client = openai.OpenAI(
-            base_url="https://openrouter.ai/api/v1",
-            api_key=openrouter_key,
-            default_headers={"HTTP-Referer": "https://reiya.app", "X-Title": "Reiya"},
-        )
-        resp = client.chat.completions.create(
-            model="qwen/qwen2-vl-7b-instruct:free",
-            messages=[{
-                "role": "user",
-                "content": [
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": f"data:image/png;base64,{image_b64}"},
-                    },
-                    {
-                        "type": "text",
-                        "text": (
-                            "This is a FunCaptcha rotation challenge. "
-                            "The object in the image needs to be rotated clockwise to appear upright. "
-                            "How many 90-degree clockwise clicks are needed: 0, 1, 2, or 3? "
-                            "Reply with ONLY a single digit: 0, 1, 2, or 3."
-                        ),
-                    },
-                ],
-            }],
-            max_tokens=5,
-            temperature=0,
-        )
-        raw = resp.choices[0].message.content.strip()
-        # Extract first digit
-        m = re.search(r"[0-3]", raw)
-        return int(m.group()) if m else None
-    except Exception:
-        return None
-
-
-def solve_captcha_vlm(page, openrouter_key: str, account_num: int, total: int) -> bool:
-    """
-    Solve FunCaptcha using OpenRouter VLM for rotation challenges,
-    falling back to audio if the frame structure is unexpected.
-    Returns True if the challenge appears dismissed, False otherwise.
-    """
-    try:
-        time.sleep(2)
-        arkose_frame = _find_arkose_frame(page)
-        if not arkose_frame:
-            return False
-
-        log({"type": "progress", "account": account_num, "of": total,
-             "status": "Captcha detected — asking VLM for rotation answer..."})
-
-        # Screenshot the challenge frame
-        try:
-            img_bytes = arkose_frame.get_screenshot(as_bytes=True)
-        except Exception:
-            img_bytes = None
-
-        if not img_bytes:
-            # Fall back to full page screenshot cropped
-            try:
-                img_bytes = page.get_screenshot(as_bytes=True)
-            except Exception:
-                pass
-
-        if img_bytes:
-            import base64
-            img_b64 = base64.b64encode(img_bytes).decode()
-            clicks = _ask_vlm_rotation(img_b64, openrouter_key)
-            log({"type": "progress", "account": account_num, "of": total,
-                 "status": f"VLM says {clicks} click(s) — rotating..."})
-
-            if clicks is not None and clicks > 0:
-                # Find left rotation button (or right — VLM assumes clockwise = right)
-                for sel in [
-                    "[class*='right'][class*='btn']",
-                    "[aria-label*='right' i]",
-                    ".rotate-right",
-                    "[class*='rotate']",
-                ]:
-                    try:
-                        btn = arkose_frame.ele(sel, timeout=4)
-                        if btn:
-                            for _ in range(clicks):
-                                btn.click()
-                                time.sleep(0.4)
-                            break
-                    except Exception:
-                        pass
-
-            # Submit
-            for sel in ["[type='submit']", "[class*='submit']", "[class*='verify']",
-                        "[class*='continue']"]:
-                try:
-                    btn = arkose_frame.ele(sel, timeout=4)
-                    if btn:
-                        btn.click()
-                        time.sleep(2)
-                        return True
-                except Exception:
-                    pass
-
-        # ── Audio fallback ────────────────────────────────────────────────────
-        log({"type": "progress", "account": account_num, "of": total,
-             "status": "Rotation submit failed — trying audio fallback..."})
-
-        for sel in [
-            ".audio-game-toolbar__btn--audio",
-            "[aria-label*='audio' i]",
-            "[class*='audio'][class*='btn']",
-            ".accessibility-btn",
-        ]:
-            try:
-                btn = arkose_frame.ele(sel, timeout=3)
-                if btn:
-                    btn.click()
-                    time.sleep(1.5)
-                    break
-            except Exception:
-                pass
-
-        try:
-            import speech_recognition as sr
-            from pydub import AudioSegment
-
-            audio_el = arkose_frame.ele("tag:audio", timeout=6)
-            if audio_el:
-                audio_url = audio_el.attr("src")
-                if audio_url:
-                    audio_data = requests.get(audio_url, timeout=20).content
-                    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as f:
-                        f.write(audio_data)
-                        mp3_path = f.name
-                    wav_path = mp3_path.replace(".mp3", ".wav")
-                    try:
-                        AudioSegment.from_file(mp3_path).export(wav_path, format="wav")
-                        recognizer = sr.Recognizer()
-                        with sr.AudioFile(wav_path) as src:
-                            audio_sr = recognizer.record(src)
-                        answer = re.sub(r"[^a-zA-Z0-9 ]", "",
-                                        recognizer.recognize_google(audio_sr)).strip()
-                        if answer:
-                            for inp_sel in ["tag:input[type='text']", ".audio-game-answer",
-                                            "[class*='answer']"]:
-                                try:
-                                    inp = arkose_frame.ele(inp_sel, timeout=4)
-                                    if inp:
-                                        inp.clear()
-                                        inp.input(answer)
-                                        time.sleep(0.4)
-                                        break
-                                except Exception:
-                                    pass
-                            for sub_sel in ["[type='submit']", "[class*='submit']"]:
-                                try:
-                                    sub = arkose_frame.ele(sub_sel, timeout=3)
-                                    if sub:
-                                        sub.click()
-                                        return True
-                                except Exception:
-                                    pass
-                    finally:
-                        for p in (mp3_path, wav_path):
-                            try: os.unlink(p)
-                            except Exception: pass
-        except Exception as audio_err:
-            log({"type": "progress", "account": account_num, "of": total,
-                 "status": f"Audio fallback error: {audio_err}"})
-
-    except Exception as e:
-        log({"type": "progress", "account": account_num, "of": total,
-             "status": f"Captcha solver error: {e}"})
-
-    return False
 
 # ── "Press and hold" human-verification handler ──────────────────────────────
 
@@ -471,18 +245,27 @@ def _try_press_and_hold(page, account_num: int, total: int, username: str) -> bo
             time.sleep(0.05)
         mouse('mousePressed', x, y, 'left', 1, 1)
         t0 = time.time()
-        while time.time() - t0 < 20:
+        # Hold until the dialog itself goes away. Ratio is a hint, not the stop
+        # condition — it can spike mid-animation and release at ~halfway.
+        while time.time() - t0 < 30:
             time.sleep(0.3)
-            mouse('mouseMoved', x + random.uniform(-1.2, 1.2), y + random.uniform(-1.2, 1.2),
+            # Smaller jitter so we never drift off the button edge mid-hold.
+            mouse('mouseMoved', x + random.uniform(-0.6, 0.6), y + random.uniform(-0.6, 0.6),
                   'left', 1, 0)
-            if time.time() - t0 > 1.0:
+            elapsed = time.time() - t0
+            if elapsed > 1.0:
                 ratio = _hold_fill_ratio(page, x, y, w, h)
                 if ratio is not None:
                     best = max(best, ratio)
-                if ratio is not None and ratio > 0.96:
-                    filled_at = time.time() - t0
-                    time.sleep(random.uniform(0.7, 1.1))
-                    break
+                    if ratio > 0.96 and filled_at is None:
+                        filled_at = elapsed
+            # Ground truth: Roblox removes the challenge when the hold is accepted.
+            # Only start checking after ~2s so an unmounted-then-remounted DOM
+            # during the animation can't false-trigger an early release.
+            if elapsed > 2.0 and _hold_target(page) is None:
+                # Small tail so the mouseup doesn't race the DOM teardown.
+                time.sleep(random.uniform(0.3, 0.6))
+                break
     except Exception as e:
         say(f"Hold failed: {e}")
     finally:
@@ -501,16 +284,11 @@ def _try_press_and_hold(page, account_num: int, total: int, username: str) -> bo
     return True
 
 
-_ARKOSE_JS = ("return Array.from(document.querySelectorAll('iframe')).some(function (f) {"
-              "var s = (f.src || '').toLowerCase();"
-              "return s.indexOf('arkose') > -1 || s.indexOf('funcaptcha') > -1 || s.indexOf('enforcement') > -1;})")
-
-
 # ── Main account creation ─────────────────────────────────────────────────────
 
-def create_account(username: str, password: str, openrouter_key: str, account_num: int, total: int) -> str:
+def create_account(username: str, password: str, account_num: int, total: int) -> str:
     """
-    Open Roblox in Chromium, fill the signup form, handle FunCaptcha if present,
+    Open Roblox in Chromium, fill the signup form,
     and return the .ROBLOSECURITY cookie string.
     """
     import tempfile
@@ -708,19 +486,50 @@ def create_account(username: str, password: str, openrouter_key: str, account_nu
         # ── Detect which of Roblox's two signup formats we got ────────────────
         # Single-page: Birthday + Username + Password + Gender + "Sign Up"
         # Multi-step:   Birthday + Username + Gender + "Continue", then Password + "Add password"
-        # The form renders late, so wait for a decisive sign: a password box or a
-        # "Sign Up" button means single-page; only call it multi-step if "Continue"
-        # is still the only submit button after a few seconds.
+        # The form renders late, and Roblox's React SPA preloads a HIDDEN
+        # password input for the next step — so trusting any `input[type=password]`
+        # in the DOM wrongly flags the multi-step form as single-page, and the
+        # code then tries to click a "Sign Up" button that doesn't exist.
+        # Ground truth: the submit button that is actually visible on screen.
+        _VISIBLE_SUBMIT_JS = r"""
+            return (function () {
+                var btns = Array.from(document.querySelectorAll('button'));
+                function visible(el) {
+                    if (!el || el.disabled) return false;
+                    if (el.offsetParent === null) return false;
+                    var r = el.getBoundingClientRect();
+                    if (r.width < 4 || r.height < 4) return false;
+                    var s = getComputedStyle(el);
+                    if (s.visibility === 'hidden' || s.display === 'none') return false;
+                    return true;
+                }
+                function visibleInput(sel) {
+                    var el = document.querySelector(sel);
+                    return el && visible(el);
+                }
+                var labels = btns.filter(visible).map(function (b) {
+                    return (b.textContent || '').trim();
+                });
+                return {
+                    labels: labels,
+                    hasSignUp: labels.some(function (t) { return /^(sign up|create account)$/i.test(t); }),
+                    hasContinue: labels.some(function (t) { return /^continue$/i.test(t); }),
+                    hasVisiblePassword: !!visibleInput('input[type="password"]')
+                };
+            })();
+        """
         single_page = False
         started = time.time()
         while time.time() - started < 15:
             try:
-                if page.ele('input[type="password"]', timeout=0.3) or \
-                        page.ele("tag:button@@text()=Sign Up", timeout=0.3):
+                info = page.run_js(_VISIBLE_SUBMIT_JS) or {}
+                has_signup = bool(info.get("hasSignUp"))
+                has_continue = bool(info.get("hasContinue"))
+                has_password = bool(info.get("hasVisiblePassword"))
+                if has_signup or has_password:
                     single_page = True
                     break
-                if time.time() - started > 5 and \
-                        page.ele("tag:button@@text()=Continue", timeout=0.3):
+                if has_continue:
                     break
             except Exception:
                 pass
@@ -787,7 +596,6 @@ def create_account(username: str, password: str, openrouter_key: str, account_nu
                 return False
             return _hold_target(page) is None
 
-        captcha_attempts = 0
         resubmits = 0
         hold_rounds = 0
         last_url_logged = ""
@@ -840,22 +648,7 @@ def create_account(username: str, password: str, openrouter_key: str, account_nu
                         except Exception:
                             pass
 
-            try:
-                arkose_up = page.run_js(_ARKOSE_JS)
-            except Exception:
-                arkose_up = False
-            frame = _find_arkose_frame(page) if arkose_up else None
-            if frame is not None:
-                if captcha_attempts >= 5:
-                    raise RuntimeError("Failed to pass FunCaptcha after 5 attempts")
-                log({"type": "progress", "account": account_num, "of": total,
-                     "status": f"Captcha attempt {captcha_attempts + 1}/5...",
-                     "username": username})
-                solve_captcha_vlm(page, openrouter_key, account_num, total)
-                captcha_attempts += 1
-                time.sleep(5)
-            else:
-                time.sleep(0.8)
+            time.sleep(0.8)
 
         if not _signup_succeeded(page.url):
             raise RuntimeError(f"Signup did not complete (stuck at {page.url})")
@@ -908,10 +701,7 @@ def main():
     parser.add_argument("--count", type=int, default=1, help="Number of accounts to generate")
     parser.add_argument("--password", required=True, help="Password to use for all accounts")
     parser.add_argument("--prefix", default="", help="Optional username prefix")
-    parser.add_argument("--openrouter-key", default=os.environ.get("OPENROUTER_KEY", ""),
-                        help="OpenRouter API key for VLM captcha solving")
     args = parser.parse_args()
-    openrouter_key = args.openrouter_key
 
     from concurrent.futures import ThreadPoolExecutor
 
@@ -920,7 +710,7 @@ def main():
         log({"type": "progress", "account": i, "of": args.count,
              "status": "Starting...", "username": username})
         try:
-            cookie = create_account(username, args.password, openrouter_key, i, args.count)
+            cookie = create_account(username, args.password, i, args.count)
             log({"type": "cookie", "account": i, "username": username, "cookie": cookie})
             return 1
         except Exception as e:

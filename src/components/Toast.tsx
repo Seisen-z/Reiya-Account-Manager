@@ -57,7 +57,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div role="status" style={{
         position: "fixed",
-        top: 44,
+        top: 66,
         right: 14,
         zIndex: 9999,
         display: "flex",

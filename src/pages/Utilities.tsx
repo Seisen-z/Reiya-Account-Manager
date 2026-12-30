@@ -117,14 +117,17 @@ export default function Utilities() {
     }
     load();
 
+    let active = true;
     let unlisten: (() => void) | null = null;
     (async () => {
-      unlisten = await listen("session-status-changed", () => {
+      const fn = await listen("session-status-changed", () => {
         invoke<SessionRecord[]>("get_session_history").then(setSessionHistory).catch(() => {});
         invoke<GameItem[]>("get_recent_games").then(setRecentGames).catch(() => {});
       });
+      if (!active) fn();
+      else unlisten = fn;
     })();
-    return () => { if (unlisten) unlisten(); };
+    return () => { active = false; if (unlisten) unlisten(); };
   }, [location.state]);
 
   const historyItems = useMemo<GameItem[]>(() => {

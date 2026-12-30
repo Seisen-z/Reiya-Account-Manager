@@ -114,7 +114,7 @@ export const GameSearchBox: FC<{
         <div
           role="listbox"
           style={{
-            position: "absolute", top: "calc(100% + 6px)", right: 0, width: Math.max(width, 320), zIndex: 9999,
+            position: "absolute", top: "calc(100% + 6px)", right: 0, width: Math.max(width, 320), zIndex: 40,
             background: "var(--modal-bg)", backdropFilter: "blur(16px)", border: "1px solid var(--modal-border)",
             borderRadius: 12, padding: 4, boxShadow: "0 12px 36px rgba(0,0,0,.45)", maxHeight: 380, overflowY: "auto",
           }}

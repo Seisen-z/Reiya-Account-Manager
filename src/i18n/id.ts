@@ -1036,6 +1036,11 @@ const strings: Record<string, string> = {
   ui_loading: "Memuat…",
   ui_last_game_played: "Game terakhir dimainkan",
   ui_account_information: "Informasi akun",
+  acc_status_banned: "Diblokir / Dimoderasi",
+  acc_status_check_failed: "Pemeriksaan gagal",
+  accp_banned: "diblokir",
+  accp_check_login_sub: "Periksa apakah login ini masih berfungsi",
+  expired_suffix: "kedaluwarsa",
 };
 
 export default strings;

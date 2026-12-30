@@ -683,7 +683,7 @@ export default function AccountGenerator() {
       const st = await invoke<GeneratorStatus>("get_generator_status", { count });
       setGen(st);
       setReadyAt(st.wait_secs > 0 ? Date.now() + st.wait_secs * 1000 : null);
-      setCount(c => Math.max(1, Math.min(c, st.remaining || st.per_run)));
+      setCount(1); // Hard-capped to 1 per run to avoid Roblox rate-limits.
     } catch {}
   }
   useEffect(() => { void loadStatus(); }, []);
@@ -697,8 +697,6 @@ export default function AccountGenerator() {
     }, 1000);
     return () => clearInterval(id);
   }, [readyAt]);
-  // Accounts still available before the cooldown starts (failed attempts do not count).
-  const maxCount = gen?.remaining || gen?.per_run || 1;
   const [passError, setPassError] = useState<string | null>(null);
 
   // Persist password + prefix
@@ -789,13 +787,12 @@ export default function AccountGenerator() {
                     id="gen-count"
                     type="number"
                     min={1}
-                    max={maxCount}
-                    value={count}
+                    max={1}
+                    value={1}
                     disabled={running}
-                    onChange={e => setCount(Math.max(1, Math.min(maxCount, Number(e.target.value))))}
+                    onChange={() => setCount(1)}
                     style={inputStyle}
                   />
-                  <div style={{ fontSize: 10, color: "var(--t3)", marginTop: 3 }}>Max {maxCount}</div>
                 </div>
                 <div>
                   <label style={label} htmlFor="gen-prefix">Prefix <span style={{ opacity: 0.5 }}>(opt)</span></label>

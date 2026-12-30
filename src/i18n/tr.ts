@@ -1347,6 +1347,10 @@ const strings: Record<string, string> = {
   ui_loading: "Yükleniyor…",
   ui_last_game_played: "Son oynanan oyun",
   ui_account_information: "Hesap bilgileri",
+  acc_status_banned: "Yasaklı / Moderasyonlu",
+  acc_status_check_failed: "Kontrol başarısız",
+  accp_banned: "yasaklı",
+  accp_check_login_sub: "Bu oturumun hâlâ çalışıp çalışmadığını kontrol et",
 };
 
 export default strings;

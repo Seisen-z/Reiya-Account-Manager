@@ -1036,6 +1036,11 @@ const strings: Record<string, string> = {
   ui_loading: "불러오는 중…",
   ui_last_game_played: "마지막으로 플레이한 게임",
   ui_account_information: "계정 정보",
+  acc_status_banned: "차단됨 / 제재됨",
+  acc_status_check_failed: "확인 실패",
+  accp_banned: "차단됨",
+  accp_check_login_sub: "이 로그인이 아직 유효한지 확인",
+  expired_suffix: "만료됨",
 };
 
 export default strings;
