@@ -1,10 +1,13 @@
 import { FC, useState } from "react";
 import { useLanguage } from "../context/LanguageContext";
 import type { LaunchGroup } from "../lib/launchGroups";
+import { PRESETS, type PresetId } from "../lib/performance";
 import { FieldLabel, HomeModal, type Account } from "../pages/Home";
 import { GameIcon } from "./GameIcon";
 import { GamepadIcon, PlayIcon, SettingsIcon } from "./Icons";
 import { SectionHeader } from "./SectionHeader";
+
+const RESTART_OPTIONS = [0, 1, 2, 4, 6, 12];
 
 /** Saved sets of accounts and a game, each started with one click. */
 export const LaunchGroups: FC<{
@@ -24,13 +27,21 @@ export const LaunchGroups: FC<{
         {groups.map(group => {
           const members = accounts.filter(a => group.userIds.includes(a.user_id));
           const count = t("groups_accounts").replace("{n}", String(members.length));
+          const extras: string[] = [];
+          if (group.scheduledTime) extras.push(`⏰ ${group.scheduledTime}`);
+          if (group.autoRestartHours && group.autoRestartHours > 0) extras.push(`↻ ${group.autoRestartHours}h`);
+          if (group.perfPreset) {
+            const p = PRESETS.find(pr => pr.id === group.perfPreset);
+            if (p) extras.push(t(p.name));
+          }
+          const sub = [count, group.gameName || t("home_bar_roblox_home"), ...extras].join(" · ");
           return (
             <div key={group.id} style={{ position: "relative" }}>
               <button
                 className="launch-chip" style={{ paddingInlineEnd: 62 }}
                 disabled={busy || members.length === 0}
                 onClick={() => onLaunch(group)}
-                title={`${members.map(a => `@${a.username}`).join(", ")}\n${group.gameName || t("home_bar_roblox_home")}`}
+                title={`${members.map(a => `@${a.username}`).join(", ")}\n${sub}`}
               >
                 <span className="launch-chip-faces">
                   <span style={{ overflow: "hidden", borderRadius: 9 }}>
@@ -41,7 +52,7 @@ export const LaunchGroups: FC<{
                 </span>
                 <span className="launch-chip-text">
                   <b>{group.name}</b>
-                  <small>{count} · {group.gameName || t("home_bar_roblox_home")}</small>
+                  <small>{sub}</small>
                 </span>
                 <span className="launch-chip-play" style={{ position: "absolute", insetInlineEnd: 36 }}><PlayIcon size={9} color="currentColor" /></span>
               </button>
@@ -69,8 +80,21 @@ export function LaunchGroupDialog({ group, isNew, accounts, onSave, onDelete, on
   const { t } = useLanguage();
   const [name, setName] = useState(group.name);
   const [userIds, setUserIds] = useState(() => new Set(group.userIds));
+  const [perfPreset, setPerfPreset] = useState<PresetId | "">(group.perfPreset || "");
+  const [autoRestartHours, setAutoRestartHours] = useState<number>(group.autoRestartHours || 0);
+  const [scheduledTime, setScheduledTime] = useState<string>(group.scheduledTime || "");
   const canSave = name.trim() !== "" && userIds.size > 0;
-  const save = () => { if (canSave) onSave({ ...group, name: name.trim(), userIds: [...userIds] }); };
+  const save = () => {
+    if (!canSave) return;
+    onSave({
+      ...group,
+      name: name.trim(),
+      userIds: [...userIds],
+      perfPreset: perfPreset || undefined,
+      autoRestartHours: autoRestartHours > 0 ? autoRestartHours : undefined,
+      scheduledTime: /^\d{2}:\d{2}$/.test(scheduledTime) ? scheduledTime : undefined,
+    });
+  };
   return (
     <HomeModal title={t(isNew ? "groups_new" : "groups_edit")} onClose={onClose}>
       <div>
@@ -87,9 +111,59 @@ export function LaunchGroupDialog({ group, isNew, accounts, onSave, onDelete, on
           {group.gameName || t("home_bar_roblox_home")}{group.accessCode && ` · ${t("private_server")}`}
         </div>
       </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+        <div>
+          <FieldLabel>{t("group_perf_profile")}</FieldLabel>
+          <select
+            className="field"
+            style={{ width: "100%", height: 34, fontSize: 12 }}
+            value={perfPreset}
+            onChange={e => setPerfPreset(e.target.value as PresetId | "")}
+          >
+            <option value="">{t("group_perf_keep")}</option>
+            {PRESETS.map(p => (
+              <option key={p.id} value={p.id}>{t(p.name)}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <FieldLabel>{t("group_afk_restart")}</FieldLabel>
+          <select
+            className="field"
+            style={{ width: "100%", height: 34, fontSize: 12 }}
+            value={autoRestartHours}
+            onChange={e => setAutoRestartHours(Number(e.target.value))}
+          >
+            {RESTART_OPTIONS.map(h => (
+              <option key={h} value={h}>
+                {h === 0 ? t("group_afk_off") : t("group_afk_every_h").replace("{h}", String(h))}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <div>
+        <FieldLabel>{t("group_schedule_label")}</FieldLabel>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <input
+            type="time"
+            className="field"
+            style={{ width: 150, height: 34, fontSize: 12 }}
+            value={scheduledTime}
+            aria-label={t("group_schedule_label")}
+            onChange={e => setScheduledTime(e.target.value)}
+          />
+          {scheduledTime && (
+            <button type="button" className="btn btn-ghost" style={{ padding: "5px 10px", fontSize: 11.5 }} onClick={() => setScheduledTime("")}>
+              {t("group_schedule_clear")}
+            </button>
+          )}
+          <span className="row-desc" style={{ marginTop: 0 }}>{t("group_schedule_hint")}</span>
+        </div>
+      </div>
       <div>
         <FieldLabel>{t("accounts")} · {userIds.size}</FieldLabel>
-        <div style={{ maxHeight: 220, overflowY: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
+        <div style={{ maxHeight: 200, overflowY: "auto", display: "flex", flexDirection: "column", gap: 2 }}>
           {accounts.map(a => (
             <label key={a.user_id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 4px", fontSize: 12, color: "var(--t1)", cursor: "pointer" }}>
               <input type="checkbox" checked={userIds.has(a.user_id)} onChange={() => setUserIds(prev => {

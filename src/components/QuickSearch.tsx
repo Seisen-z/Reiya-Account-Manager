@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useNavigate } from "react-router-dom";
-import { LuKeyRound, LuLayers, LuSettings, LuUserPlus } from "react-icons/lu";
+import {
+  LuCircleHelp, LuEye, LuKeyRound, LuLayers, LuLayoutGrid, LuMinimize2, LuPower,
+  LuSettings, LuUserPlus, LuVolume2, LuVolumeX, LuZap,
+} from "react-icons/lu";
 import { useLanguage } from "../context/LanguageContext";
 import { useSavedGames } from "../context/SavedGamesContext";
+import { useToast } from "./Toast";
+import { openGuidedTour } from "./GuidedTour";
 import { CATALOG } from "../data/catalog";
 import { SETTINGS_INDEX } from "../data/settingsIndex";
 import { loadLaunchGroups } from "../lib/launchGroups";
@@ -39,6 +44,7 @@ function Panel({ onClose }: { onClose: () => void }) {
   const { t } = useLanguage();
   const navigate = useNavigate();
   const relogin = useRelogin();
+  const toast = useToast();
   const { savedGames } = useSavedGames();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [recent, setRecent] = useState<RecentGame[]>([]);
@@ -55,8 +61,63 @@ function Panel({ onClose }: { onClose: () => void }) {
     const icon = (node: ReactNode) => <span style={face}>{node}</span>;
     const expired = accounts.filter(a => a.cookie_status === "Expired");
     const games = new Map([...savedGames, ...recent, ...CATALOG].reverse().map(g => [g.placeId, g.name]));
+    const batchWindows = async (action: "minimize" | "show") => {
+      try {
+        const res = await invoke<{ windows: { hwnd: number }[] }>("get_roblox_windows");
+        if (!res.windows.length) { toast.info(t("ui_no_roblox_windows_are_open")); return; }
+        await Promise.allSettled(res.windows.map(w => invoke("performance_window", { hwnd: w.hwnd, action })));
+      } catch (e) {
+        toast.error(String(e));
+      }
+    };
     const actions: Omit<Entry, "section">[] = [
       ...(expired.length > 0 ? [{ id: "fix", title: t("relogin_all").replace("{n}", String(expired.length)), icon: icon(<LuKeyRound size={14} />), words: "login", run: () => void relogin(expired) }] : []),
+      {
+        id: "act-guided-tour", title: t("tour_guide_title"), sub: t("tour_guide_sub"), icon: icon(<LuCircleHelp size={14} />), words: "guide tour onboarding help tutorial walkthrough shortcut",
+        run: () => openGuidedTour(),
+      },
+      {
+        id: "act-sort-windows", title: t("ui_arrange_now"), sub: t("windows"), icon: icon(<LuLayoutGrid size={14} />), words: "sort tile arrange windows layout",
+        run: () => { invoke("rbx_sort_now").catch(e => toast.error(String(e))); },
+      },
+      {
+        id: "act-trim-ram", title: t("perf_trim_now"), sub: t("performance"), icon: icon(<LuZap size={14} />), words: "ram memory trim free clean",
+        run: () => {
+          invoke<{ count: number; freedMb: number }>("performance_trim_now")
+            .then(r => r.count ? toast.success(t("perf_trimmed_msg").replace("{1}", String(r.freedMb)).replace("{2}", String(r.count))) : toast.info(t("ui_no_roblox_windows_are_open")))
+            .catch(e => toast.error(String(e)));
+        },
+      },
+      {
+        id: "act-mute-alts", title: t("perf_mute_alts"), sub: t("performance"), icon: icon(<LuVolumeX size={14} />), words: "mute audio sound quiet alts",
+        run: () => {
+          invoke<number>("performance_mute_alts", { muted: true })
+            .then(n => n ? toast.success(t("perf_alts_muted").replace("{1}", String(n))) : toast.info(t("perf_mute_none")))
+            .catch(e => toast.error(String(e)));
+        },
+      },
+      {
+        id: "act-unmute-alts", title: t("perf_unmute_alts"), sub: t("performance"), icon: icon(<LuVolume2 size={14} />), words: "unmute audio sound alts",
+        run: () => {
+          invoke<number>("performance_mute_alts", { muted: false })
+            .then(n => n ? toast.success(t("perf_alts_unmuted").replace("{1}", String(n))) : toast.info(t("perf_mute_none")))
+            .catch(e => toast.error(String(e)));
+        },
+      },
+      {
+        id: "act-min-all", title: t("win_minimize_all"), sub: t("windows"), icon: icon(<LuMinimize2 size={14} />), words: "hide minimize windows roblox",
+        run: () => { void batchWindows("minimize"); },
+      },
+      {
+        id: "act-show-all", title: t("win_show_all"), sub: t("windows"), icon: icon(<LuEye size={14} />), words: "show restore focus windows roblox",
+        run: () => { void batchWindows("show"); },
+      },
+      {
+        id: "act-close-all", title: t("win_close_all"), sub: t("windows"), icon: icon(<LuPower size={14} />), words: "kill close stop all roblox sessions",
+        run: () => {
+          invoke("kill_all_sessions").then(() => toast.info(t("win_closed_all"))).catch(e => toast.error(String(e)));
+        },
+      },
       ...loadLaunchGroups().map(g => ({
         id: `group-${g.id}`, title: g.name, sub: g.gameName || t("home_bar_roblox_home"), icon: icon(<LuLayers size={14} />), words: t("groups_title"),
         run: () => navigate("/", { state: { launchGroup: g.id } }),
@@ -82,7 +143,7 @@ function Panel({ onClose }: { onClose: () => void }) {
         run: () => navigate("/settings", { state: { query: t(key) } }),
       })),
     ];
-  }, [accounts, recent, savedGames, t, navigate, relogin]);
+  }, [accounts, recent, savedGames, t, navigate, relogin, toast]);
 
   const needles = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = entries.filter(e => {
@@ -134,6 +195,12 @@ function Panel({ onClose }: { onClose: () => void }) {
             </div>
           ))}
           {shown.length === 0 && <div className="empty">{t("search_nothing")}</div>}
+        </div>
+        <div className="quick-search-foot">
+          <span><kbd>↑↓</kbd> {t("qs_hint_nav")}</span>
+          <span><kbd>Enter</kbd> {t("qs_hint_run")}</span>
+          <span><kbd>Ctrl+K</kbd> {t("search_quick")}</span>
+          <span><kbd>Esc</kbd> {t("close_btn")}</span>
         </div>
       </div>
     </div>

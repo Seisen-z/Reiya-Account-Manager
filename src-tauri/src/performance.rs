@@ -45,6 +45,8 @@ pub struct Perf {
     pub close_newest_percent: u8,
     pub anti_afk: bool,
     pub anti_afk_min: u16,
+    pub auto_mute_alts: bool,
+    pub global_hotkeys: bool,
 }
 
 impl Default for Perf {
@@ -59,6 +61,7 @@ impl Default for Perf {
             fair_cap: false, load_shield: false, spread_cores: false,
             trim_every_min: 0, throttle_above_mb: 0, throttle_cpu_cap: 10, restart_above_mb: 0,
             close_newest_percent: 0, anti_afk: false, anti_afk_min: 15,
+            auto_mute_alts: false, global_hotkeys: true,
         }
     }
 }
@@ -82,6 +85,7 @@ pub fn get_performance() -> Perf { current() }
 
 #[tauri::command]
 pub fn save_performance(mut settings: Perf) -> Result<Perf, String> {
+    let prev = current();
     settings.fps_cap = if settings.fps_cap == 0 { 0 } else { settings.fps_cap.clamp(5, 360) };
     settings.background_cpu_cap = settings.background_cpu_cap.clamp(5, 100);
     settings.throttle_cpu_cap = settings.throttle_cpu_cap.clamp(5, 100);
@@ -95,6 +99,12 @@ pub fn save_performance(mut settings: Perf) -> Result<Perf, String> {
     super::atomic_write(&settings_path(), json).map_err(|e| e.to_string())?;
     *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(settings.clone());
     super::sync_fastflags_to_all_launchers();
+    #[cfg(windows)]
+    if settings.auto_mute_alts && !prev.auto_mute_alts {
+        std::thread::spawn(|| { let _ = performance_mute_alts(true); });
+    }
+    #[cfg(not(windows))]
+    let _ = prev;
     Ok(settings)
 }
 
@@ -335,6 +345,15 @@ mod tests {
         assert!(render_flags(&p).iter().any(|f| f.0 == "FIntDebugForceMSAASamples"));
         assert!(render_flags(&Perf::default()).is_empty());
     }
+
+    #[test]
+    fn perf_defaults_and_legacy_json_parse_cleanly() {
+        let legacy: Perf = serde_json::from_str(r#"{"fpsCap":30,"antiAfk":true}"#).unwrap();
+        assert_eq!(legacy.fps_cap, 30);
+        assert!(legacy.anti_afk);
+        assert!(!legacy.auto_mute_alts);
+        assert!(legacy.global_hotkeys);
+    }
 }
 
 // ── Live data ────────────────────────────────────────────────────────────────
@@ -353,6 +372,8 @@ pub struct Client {
     memory_mb: u64,
     commit_mb: u64,
     minimized: bool,
+    topmost: bool,
+    borderless: bool,
     main: bool,
     cpu_cap: Option<u8>,
     eco: bool,
@@ -375,17 +396,27 @@ pub fn account_of(app: &tauri::AppHandle, pid: u32) -> Option<i64> {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     use tauri::Manager;
     let sessions = app.state::<super::SessionTracker>().0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // Fast path: check already-tracked PIDs before paying for a Win32 process command-line scan.
+    if let Some(uid) = sessions.values().find(|(p, _)| *p == Some(pid)).map(|(_, info)| info.user_id) {
+        return Some(uid);
+    }
     let mut system = System::new();
     system.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always));
     system.process(Pid::from_u32(pid))
         .and_then(|p| super::extract_browser_tracker_id(p.cmd()))
         .and_then(|id| sessions.get(&id).map(|(_, info)| info.user_id))
-        .or_else(|| sessions.values().find(|(p, _)| *p == Some(pid)).map(|(_, info)| info.user_id))
 }
 
 #[tauri::command]
 pub fn performance_status() -> Status {
     STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrimResult {
+    pub count: usize,
+    pub freed_mb: u64,
 }
 
 #[derive(Serialize)]
@@ -399,24 +430,61 @@ pub struct PcInfo {
     gpu: String,
 }
 
+struct StaticHardware {
+    cores: usize,
+    ram_mb: u64,
+    cpu: String,
+    gpu: String,
+}
+
+fn static_hardware() -> &'static StaticHardware {
+    static HW: std::sync::OnceLock<StaticHardware> = std::sync::OnceLock::new();
+    HW.get_or_init(|| {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        sys.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing().with_cpu_usage());
+        StaticHardware {
+            cores: sys.cpus().len().max(1),
+            ram_mb: sys.total_memory() / 1_048_576,
+            cpu: sys.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default(),
+            gpu: gpu_names(),
+        }
+    })
+}
+
 #[tauri::command]
 pub async fn performance_pc() -> PcInfo {
-    let mut sys = sysinfo::System::new();
-    sys.refresh_memory();
-    sys.refresh_cpu_all();
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-    sys.refresh_cpu_all();
+    let hw = static_hardware();
     let status = performance_status();
     let roblox_mb: u64 = status.clients.iter().map(|c| c.memory_mb).sum();
     let roblox_cpu: f32 = status.clients.iter().map(|c| c.cpu).sum();
-    let cores = sys.cpus().len().max(1);
+
+    // Use the background monitor's live CPU/RAM snapshot when available (0 ms) instead of
+    // blocking 400 ms on a fresh System::new() every time the Performance page opens.
+    if status.memory_percent > 0.0 || status.cpu > 0.0 {
+        let used_mb = ((hw.ram_mb as f64) * (status.memory_percent as f64 / 100.0)).round() as u64;
+        return PcInfo {
+            cores: hw.cores,
+            ram_mb: hw.ram_mb,
+            other_memory_mb: used_mb.saturating_sub(roblox_mb),
+            other_cores: (status.cpu - roblox_cpu).max(0.0) / 100.0 * hw.cores as f32,
+            cpu: hw.cpu.clone(),
+            gpu: hw.gpu.clone(),
+        };
+    }
+
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    sys.refresh_cpu_all();
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    sys.refresh_cpu_all();
     PcInfo {
-        cores,
-        ram_mb: sys.total_memory() / 1_048_576,
+        cores: hw.cores,
+        ram_mb: hw.ram_mb,
         other_memory_mb: (sys.used_memory() / 1_048_576).saturating_sub(roblox_mb),
-        other_cores: (sys.global_cpu_usage() - roblox_cpu).max(0.0) / 100.0 * cores as f32,
-        cpu: sys.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default(),
-        gpu: gpu_names(),
+        other_cores: (sys.global_cpu_usage() - roblox_cpu).max(0.0) / 100.0 * hw.cores as f32,
+        cpu: hw.cpu.clone(),
+        gpu: hw.gpu.clone(),
     }
 }
 
@@ -467,14 +535,19 @@ mod win {
         PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-        KEYEVENTF_SCANCODE, LASTINPUTINFO, MOUSEEVENTF_MOVE, MOUSEINPUT,
+        GetLastInputInfo, RegisterHotKey, SendInput, UnregisterHotKey, INPUT, INPUT_0,
+        INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
+        LASTINPUTINFO, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOUSEEVENTF_MOVE, MOUSEINPUT,
+        VK_F10, VK_F11, VK_F9,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetClientRect,
-        EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow,
-        IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSENDCHANGING, SWP_NOZORDER, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE,
+        EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowThreadProcessId,
+        IsIconic, IsWindow, IsWindowVisible, PeekMessageW, SetForegroundWindow, SetWindowLongW,
+        SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_NOTOPMOST, HWND_TOPMOST, MSG,
+        PM_REMOVE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE,
+        SWP_NOZORDER, SW_MINIMIZE, SW_RESTORE, SW_SHOWMINNOACTIVE, WM_HOTKEY, WS_CAPTION,
+        WS_EX_TOPMOST, WS_THICKFRAME,
     };
 
     const TICK: Duration = Duration::from_secs(2);
@@ -687,6 +760,7 @@ mod win {
         seen: Instant,
         tiny_done: bool,
         minimize_done: bool,
+        mute_passes: u8,
         cap: Option<u8>,
         eco: bool,
         cores: Option<u64>,
@@ -710,6 +784,7 @@ mod win {
     }
 
     pub fn start(app: tauri::AppHandle) {
+        start_hotkeys(app.clone());
         std::thread::spawn(move || {
             let mut system = System::new();
             // Clients that were already open keep their windows as they are.
@@ -725,10 +800,82 @@ mod win {
         });
     }
 
+    const HOTKEY_SORT: i32 = 1;
+    const HOTKEY_MUTE: i32 = 2;
+    const HOTKEY_TRIM: i32 = 3;
+
+    static HOTKEY_ALTS_MUTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Registers system-wide Windows hotkeys so power actions work even while inside Roblox:
+    /// - Ctrl+Shift+F9:  Sort Roblox windows
+    /// - Ctrl+Shift+F10: Toggle mute on alt accounts
+    /// - Ctrl+Shift+F11: Free RAM on all Roblox clients
+    fn start_hotkeys(app: tauri::AppHandle) {
+        use tauri::Emitter;
+        std::thread::spawn(move || {
+            let mods = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT;
+            let mut registered = false;
+            let mut msg: MSG = unsafe { std::mem::zeroed() };
+            loop {
+                let want = current().global_hotkeys;
+                if want && !registered {
+                    unsafe {
+                        let _ = RegisterHotKey(std::ptr::null_mut(), HOTKEY_SORT, mods, VK_F9 as u32);
+                        let _ = RegisterHotKey(std::ptr::null_mut(), HOTKEY_MUTE, mods, VK_F10 as u32);
+                        let _ = RegisterHotKey(std::ptr::null_mut(), HOTKEY_TRIM, mods, VK_F11 as u32);
+                    }
+                    registered = true;
+                } else if !want && registered {
+                    unsafe {
+                        let _ = UnregisterHotKey(std::ptr::null_mut(), HOTKEY_SORT);
+                        let _ = UnregisterHotKey(std::ptr::null_mut(), HOTKEY_MUTE);
+                        let _ = UnregisterHotKey(std::ptr::null_mut(), HOTKEY_TRIM);
+                    }
+                    registered = false;
+                }
+
+                if registered {
+                    while unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), WM_HOTKEY, WM_HOTKEY, PM_REMOVE) } != 0 {
+                        if msg.message == WM_HOTKEY {
+                            match msg.wParam as i32 {
+                                HOTKEY_SORT => {
+                                    super::super::rbx_sort_now();
+                                    let _ = app.emit("global-hotkey-action", serde_json::json!({ "action": "sort" }));
+                                }
+                                HOTKEY_MUTE => {
+                                    let next = !HOTKEY_ALTS_MUTED.load(std::sync::atomic::Ordering::Relaxed);
+                                    HOTKEY_ALTS_MUTED.store(next, std::sync::atomic::Ordering::Relaxed);
+                                    if let Ok(count) = performance_mute_alts(next) {
+                                        let _ = app.emit("global-hotkey-action", serde_json::json!({
+                                            "action": if next { "mute" } else { "unmute" },
+                                            "count": count,
+                                        }));
+                                    }
+                                }
+                                HOTKEY_TRIM => {
+                                    if let Ok(res) = performance_trim_now() {
+                                        let _ = app.emit("global-hotkey-action", serde_json::json!({
+                                            "action": "trim",
+                                            "count": res.count,
+                                            "freedMb": res.freed_mb,
+                                        }));
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(60));
+            }
+        });
+    }
+
     impl Tracked {
         fn new(windows_handled: bool) -> Tracked {
             Tracked {
                 seen: Instant::now(), tiny_done: windows_handled, minimize_done: windows_handled,
+                mute_passes: 0,
                 cap: None, eco: false, cores: None, trimmed: Instant::now(), over_memory: 0, error: None,
             }
         }
@@ -784,6 +931,8 @@ mod win {
                     memory_mb: process.memory() / 1_048_576,
                     commit_mb: process.virtual_memory() / 1_048_576,
                     minimized: unsafe { IsIconic(hwnd) } != 0,
+                    topmost: (unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } & WS_EX_TOPMOST as i32) != 0,
+                    borderless: (unsafe { GetWindowLongW(hwnd, GWL_STYLE) } & WS_CAPTION as i32) == 0,
                     main: info.is_some_and(|i| Some(i.user_id) == settings.main_user_id),
                     ..Client::default()
                 }, hwnd, info.map(|i| i.place_id.clone()).unwrap_or_default()));
@@ -798,6 +947,8 @@ mod win {
             let has_main = clients.iter().any(|(c, _, _)| c.main);
             let loading: Vec<u32> = self.tracked.iter().filter(|(_, t)| t.seen.elapsed() < LOADING).map(|(p, _)| *p).collect();
             let total = clients.len() as u32;
+
+            let mut auto_mute_pids: std::collections::HashSet<u32> = std::collections::HashSet::new();
 
             for (index, (client, hwnd, _)) in clients.iter_mut().enumerate() {
                 let Some(state) = self.tracked.get_mut(&client.pid) else { continue };
@@ -816,6 +967,14 @@ mod win {
                     if settings.minimize_on_launch && !client.main {
                         unsafe { ShowWindow(*hwnd, SW_SHOWMINNOACTIVE) };
                     }
+                }
+                if settings.auto_mute_alts
+                    && !client.main
+                    && ((state.mute_passes == 0 && age >= Duration::from_secs(6))
+                        || (state.mute_passes == 1 && age >= Duration::from_secs(20)))
+                {
+                    state.mute_passes += 1;
+                    auto_mute_pids.insert(client.pid);
                 }
 
                 // MAIN and the window you are using are never held back.
@@ -862,6 +1021,10 @@ mod win {
                 client.cpu_cap = state.cap;
                 client.eco = state.eco;
                 client.limit_error = state.error.clone();
+            }
+
+            if !auto_mute_pids.is_empty() {
+                let _ = mute_pids(&auto_mute_pids, true);
             }
 
             self.restart_oversized(app, system, &clients);
@@ -1033,10 +1196,138 @@ mod win {
                     SetForegroundWindow(window);
                 }
                 "minimize" => { ShowWindow(window, SW_MINIMIZE); }
+                "topmost_on" => {
+                    SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                "topmost_off" => {
+                    SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                "borderless_on" => {
+                    let style = GetWindowLongW(window, GWL_STYLE);
+                    SetWindowLongW(window, GWL_STYLE, style & !((WS_CAPTION | WS_THICKFRAME) as i32));
+                    SetWindowPos(
+                        window,
+                        std::ptr::null_mut(),
+                        0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    );
+                }
+                "borderless_off" => {
+                    let style = GetWindowLongW(window, GWL_STYLE);
+                    SetWindowLongW(window, GWL_STYLE, style | ((WS_CAPTION | WS_THICKFRAME) as i32));
+                    SetWindowPos(
+                        window,
+                        std::ptr::null_mut(),
+                        0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    );
+                }
+                "trim" => {
+                    let mut pid = 0u32;
+                    GetWindowThreadProcessId(window, &mut pid);
+                    if pid != 0 { trim(pid); }
+                }
                 _ => return Err("Unknown window action".into()),
             }
         }
         Ok(())
+    }
+
+    /// Immediately trims working-set memory on all running Roblox windows and reports how much RAM was freed.
+    #[tauri::command]
+    pub fn performance_trim_now() -> Result<TrimResult, String> {
+        let windows = roblox_windows();
+        let pids: Vec<Pid> = windows.iter().map(|(p, _)| Pid::from_u32(*p)).collect();
+        if pids.is_empty() {
+            return Ok(TrimResult { count: 0, freed_mb: 0 });
+        }
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&pids),
+            true,
+            ProcessRefreshKind::nothing().with_memory(),
+        );
+        let before: u64 = pids.iter().filter_map(|p| sys.process(*p)).map(|p| p.memory()).sum();
+        for &(pid, _) in &windows {
+            trim(pid);
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&pids),
+            true,
+            ProcessRefreshKind::nothing().with_memory(),
+        );
+        let after: u64 = pids.iter().filter_map(|p| sys.process(*p)).map(|p| p.memory()).sum();
+        Ok(TrimResult {
+            count: windows.len(),
+            freed_mb: before.saturating_sub(after) / 1_048_576,
+        })
+    }
+
+    fn mute_pids(target_pids: &std::collections::HashSet<u32>, muted: bool) -> Result<u32, String> {
+        use windows::core::Interface;
+        use windows::Win32::Media::Audio::{
+            eConsole, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+            ISimpleAudioVolume, MMDeviceEnumerator,
+        };
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+        };
+
+        if target_pids.is_empty() {
+            return Ok(0);
+        }
+
+        unsafe {
+            let com_hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let did_init = com_hr.is_ok();
+            let result = (|| -> Result<u32, String> {
+                let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                    .map_err(|e| format!("Audio device error: {e}"))?;
+                let device = enumerator
+                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .map_err(|e| format!("Default audio endpoint error: {e}"))?;
+                let manager: IAudioSessionManager2 = device
+                    .Activate(CLSCTX_ALL, None)
+                    .map_err(|e| format!("Audio session manager error: {e}"))?;
+                let sessions = manager
+                    .GetSessionEnumerator()
+                    .map_err(|e| format!("Audio session enumerator error: {e}"))?;
+                let count = sessions.GetCount().unwrap_or(0);
+                let mut touched = 0u32;
+                for i in 0..count {
+                    let Ok(ctrl) = sessions.GetSession(i) else { continue };
+                    let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
+                    let Ok(pid) = ctrl2.GetProcessId() else { continue };
+                    if target_pids.contains(&pid) {
+                        if let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() {
+                            if vol.SetMute(muted, std::ptr::null()).is_ok() {
+                                touched += 1;
+                            }
+                        }
+                    }
+                }
+                Ok(touched)
+            })();
+            if did_init {
+                CoUninitialize();
+            }
+            result
+        }
+    }
+
+    /// Mutes or unmutes audio on all non-MAIN running Roblox clients via Windows Core Audio.
+    #[tauri::command]
+    pub fn performance_mute_alts(muted: bool) -> Result<u32, String> {
+        use std::collections::HashSet;
+        HOTKEY_ALTS_MUTED.store(muted, std::sync::atomic::Ordering::Relaxed);
+        let status = STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let target_pids: HashSet<u32> = if let Some(s) = status.filter(|s| !s.clients.is_empty()) {
+            s.clients.into_iter().filter(|c| !c.main).map(|c| c.pid).collect()
+        } else {
+            roblox_windows().into_iter().map(|(pid, _)| pid).collect()
+        };
+        mute_pids(&target_pids, muted)
     }
 
     #[derive(Deserialize)]
@@ -1109,6 +1400,12 @@ mod win {
 #[cfg(not(windows))]
 #[tauri::command]
 pub fn performance_window(_hwnd: i64, _action: String) -> Result<(), String> { Err("Windows only".into()) }
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn performance_trim_now() -> Result<TrimResult, String> { Err("Windows only".into()) }
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn performance_mute_alts(_muted: bool) -> Result<u32, String> { Err("Windows only".into()) }
 #[cfg(not(windows))]
 #[tauri::command]
 pub fn performance_previews() -> Result<(), String> { Ok(()) }

@@ -762,9 +762,9 @@ export function applyTheme(theme: Theme) {
   }
 
   const halloween = theme.id === "halloween";
+  void halloween;
   root.setAttribute("data-theme-id", theme.id);
   root.setAttribute("data-seasonal", String(!!theme.seasonal));
-  root.style.setProperty("--seasonal-artwork", theme.artwork ? `url(${JSON.stringify(theme.artwork)})` : "none");
   root.style.setProperty("--seasonal-symbol", JSON.stringify(theme.seasonalIcon || "\u{1f383}"));
   root.style.colorScheme = theme.category;
   const light = theme.category === "light";
@@ -811,17 +811,27 @@ export function applyTheme(theme: Theme) {
   root.style.setProperty("--modal-bg",       light ? "#ffffff"                 : "rgba(10,10,10,0.98)");
   root.style.setProperty("--modal-border",   light ? "rgba(0,0,0,0.10)"        : "rgba(255,255,255,0.08)");
   root.style.setProperty("--chart-line",     theme.vars["--accent"]);
-  root.style.setProperty("--logo-filter", halloween ? "sepia(1) saturate(6) hue-rotate(350deg)" : light ? "brightness(0)" : "none");
+  root.style.setProperty("--logo-filter", light ? "brightness(0)" : "none");
   if (theme.seasonal) {
-    const hex=theme.vars["--accent"].slice(1);
-    const rgb=[0,2,4].map(i=>parseInt(hex.slice(i,i+2),16)).join(",");
-    const tint=(a:number)=>`rgba(${rgb},${a})`;
-    for(const n of [1,2,3,4,5,6,7,8,9,10,12,15,18,20,25,30,35])root.style.setProperty(`--g${String(n).padStart(2,"0")}`,tint(n/100));
-    for(const [key,value] of Object.entries({
-      "--glass-subtle":tint(.02),"--glass-line-2":tint(.12),"--glass-line":tint(.20),"--glass-line-strong":tint(.30),
-      "--panel-bg":theme.vars["--surface"],"--input-bg-solid":theme.vars["--surface-2"],"--input-border":tint(.26),
-      "--input-focus":tint(.65),"--modal-bg":theme.vars["--surface"],"--modal-border":tint(.3),"--accent-2":theme.vars["--accent-2"] || theme.vars["--accent"]
-    }))root.style.setProperty(key,value);
+    const hex = theme.vars["--accent"].slice(1);
+    const rgb = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16)).join(",");
+    const tint = (a: number) => `rgba(${rgb},${a})`;
+    const surfHex = theme.vars["--surface"].slice(1);
+    const surfRgb = [0, 2, 4].map(i => parseInt(surfHex.slice(i, i + 2), 16)).join(",");
+    for (const [key, value] of Object.entries({
+      "--panel-bg": `rgba(${surfRgb}, 0.82)`,
+      "--input-bg-solid": theme.vars["--surface-2"],
+      "--input-border": "rgba(255,255,255,0.08)",
+      "--input-focus": tint(0.45),
+      "--modal-bg": `rgba(${surfRgb}, 0.97)`,
+      "--modal-border": tint(0.20),
+      "--accent-2": theme.vars["--accent-2"] || theme.vars["--accent"],
+      "--seasonal-glow-1": tint(0.09),
+      "--seasonal-glow-2": tint(0.05),
+    })) root.style.setProperty(key, value);
+  } else {
+    root.style.removeProperty("--seasonal-glow-1");
+    root.style.removeProperty("--seasonal-glow-2");
   }
 
 }

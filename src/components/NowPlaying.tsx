@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useNavigate } from "react-router-dom";
-import { LuEye, LuMinimize2, LuRotateCw, LuStar, LuX } from "react-icons/lu";
+import { LuEye, LuMinimize2, LuPin, LuRotateCw, LuStar, LuX } from "react-icons/lu";
 import { usePerformance, useStatus, type Client } from "../lib/performance";
 import { ToggleSwitch } from "./SettingControls";
 import { useToast } from "./Toast";
@@ -13,7 +13,8 @@ import { explainLaunchError } from "../lib/launchErrors";
 /**
  * Asks Windows to draw a live thumbnail over each preview box. The compositor paints above the
  * page, so the picture is cut at the edges of the scrolling area and is left out while something
- * (menu, dialog) covers it. Measured every frame so it stays on its card while scrolling.
+ * (menu, dialog) covers it. Measures immediately on scroll/resize (coalesced to one rAF) and
+ * checks at a low 250ms cadence when idle so we never burn 60 FPS on forced layout reflows.
  */
 function useLivePreviews(boxes: React.RefObject<Map<number, HTMLElement>>, active: boolean) {
   useEffect(() => {
@@ -26,7 +27,13 @@ function useLivePreviews(boxes: React.RefObject<Map<number, HTMLElement>>, activ
     };
     if (!active) return;
     let frame = 0;
+    const radiusCache = new WeakMap<HTMLElement, number>();
     const measure = () => {
+      frame = 0;
+      if (document.hidden) {
+        push([]);
+        return;
+      }
       const scale = window.devicePixelRatio;
       const px = (n: number) => Math.round(n * scale);
       const list: object[] = [];
@@ -36,7 +43,11 @@ function useLivePreviews(boxes: React.RefObject<Map<number, HTMLElement>>, activ
         const left = Math.max(r.left, view.left), top = Math.max(r.top, view.top);
         const right = Math.min(r.right, view.right), bottom = Math.min(r.bottom, view.bottom);
         // Probe just inside the rounded corners: a point in the cut-off part hits the card behind.
-        const i = (parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0) + 1;
+        let i = radiusCache.get(el);
+        if (i === undefined) {
+          i = (parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0) + 1;
+          radiusCache.set(el, i);
+        }
         if (right - left <= i * 2 || bottom - top <= i * 2) continue;
         const uncovered = [[left + i, top + i], [right - i, top + i], [left + i, bottom - i], [right - i, bottom - i], [(left + right) / 2, (top + bottom) / 2]]
           .every(([x, y]) => el.contains(document.elementFromPoint(x, y)));
@@ -48,10 +59,23 @@ function useLivePreviews(boxes: React.RefObject<Map<number, HTMLElement>>, activ
         }
       }
       push(list);
-      frame = requestAnimationFrame(measure);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
     };
     measure();
-    return () => { cancelAnimationFrame(frame); push([]); };
+    const timer = window.setInterval(measure, 250);
+    window.addEventListener("scroll", schedule, { capture: true, passive: true });
+    window.addEventListener("resize", schedule, { passive: true });
+    document.addEventListener("visibilitychange", schedule);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      clearInterval(timer);
+      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("resize", schedule);
+      document.removeEventListener("visibilitychange", schedule);
+      push([]);
+    };
   }, [boxes, active]);
 }
 
@@ -84,7 +108,7 @@ export default function NowPlaying() {
     setDetailed(next);
     localStorage.setItem("reiya_playing_view", next ? "detailed" : "compact");
   };
-  const windowAction = (hwnd: number, name: "show" | "minimize") =>
+  const windowAction = (hwnd: number, name: "show" | "minimize" | "topmost_on" | "topmost_off" | "borderless_on" | "borderless_off" | "trim") =>
     invoke("performance_window", { hwnd, action: name }).catch(e => toast.error(String(e)));
   const close = async (c: Client) => {
     if (await confirmDialog({ title: t("np_close_title").replace("{name}", c.username ?? "Roblox"), confirmLabel: t("close_btn"), danger: true })) {
@@ -111,6 +135,15 @@ export default function NowPlaying() {
     <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
       <button className="btn btn-ghost" style={action} onClick={() => windowAction(c.hwnd, "show")}><LuEye size={12} /> {t("np_focus")}</button>
       <button className="btn btn-ghost" style={action} onClick={() => windowAction(c.hwnd, "minimize")}><LuMinimize2 size={12} /> {t("np_hide")}</button>
+      <button
+        className={`btn ${c.topmost ? "btn-primary" : "btn-ghost"}`}
+        style={iconAction}
+        title={t(c.topmost ? "np_unpin_top" : "np_pin_top")}
+        aria-label={t(c.topmost ? "np_unpin_top" : "np_pin_top")}
+        onClick={() => windowAction(c.hwnd, c.topmost ? "topmost_off" : "topmost_on")}
+      >
+        <LuPin size={12} />
+      </button>
       {c.userId != null && (
         <button className="btn btn-ghost" style={iconAction} title={t("np_rejoin_tip")} aria-label={t("np_rejoin")} onClick={() => rejoin(c)}><LuRotateCw size={12} /></button>
       )}

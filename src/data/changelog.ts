@@ -40,6 +40,20 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.5.3", date: "2026-12-31", title: "Background updater, power tools, live seasonal themes & guided tour",
+    changes: [
+      { kind: "new", text: "In-app background updater with live MB progress, Hide to continue using Reiya, Stop Download, and one-click Restart Reiya." },
+      { kind: "new", text: "Interactive 7-step spotlight App Guide for new users (replayable anytime via ? or Ctrl+K) plus a visible Quick Ctrl+K shortcut button with instant actions." },
+      { kind: "new", text: "Global Hotkeys that work even while playing Roblox (Ctrl+Shift+F9 Sort Windows, Ctrl+Shift+F10 Mute/Unmute Alts, Ctrl+Shift+F11 Free RAM)." },
+      { kind: "new", text: "Performance upgrades: Free RAM now, Mute/Unmute alts, Auto-mute alts on launch, live PC/Roblox resource strip, and a live Running Roblox clients list with per-window Pin on top, Trim RAM, Focus, Hide, and Close." },
+      { kind: "new", text: "Windows upgrades: Saved Layout Presets, Borderless all / Restore borders toggle, and batch Minimize / Show / Close controls." },
+      { kind: "new", text: "Launch Group automation: per-group Performance profile, AFK auto-restart interval, Daily scheduled launch time, and system tray Launch Group quick actions." },
+      { kind: "new", text: "Launch Bar tools to join a player by username or find the lowest-player public server, pre-authenticated moderation window for acknowledging warnings, and Account health filters with Re-check issues and Copy list." },
+      { kind: "improved", text: "Redesigned all 8 seasonal themes into lightweight live animated canvas backdrops (removing ~15 MB of static PNGs) with translucent cards." },
+      { kind: "improved", text: "Major startup and runtime optimizations: smaller JS bundle, lazy-loaded modals, cached settings/accounts/hardware reads, batched avatars, paused hidden-tab polling, and throttled NowPlaying live previews." },
+    ],
+  },
+  {
     version: "1.5.2", date: "2026-12-30", title: "Faster account checks and moderation false-positive fixes",
     changes: [
       { kind: "fixed", text: "Account checks now return immediately on a valid login instead of making two extra moderation requests per healthy account, making startup and bulk checks much faster and preventing timeouts." },

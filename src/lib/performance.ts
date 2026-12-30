@@ -34,6 +34,8 @@ export interface Perf {
   closeNewestPercent: number;
   antiAfk: boolean;
   antiAfkMin: number;
+  autoMuteAlts: boolean;
+  globalHotkeys: boolean;
 }
 
 export interface Client {
@@ -48,6 +50,8 @@ export interface Client {
   memoryMb: number;
   commitMb: number;
   minimized: boolean;
+  topmost: boolean;
+  borderless: boolean;
   main: boolean;
   cpuCap: number | null;
   eco: boolean;
@@ -94,10 +98,15 @@ export function useStatus(intervalMs = 2000) {
   const [status, setStatus] = useState<Status | null>(null);
   useEffect(() => {
     let alive = true;
-    const read = () => invoke<Status>("performance_status").then(s => { if (alive) setStatus(s); }).catch(() => {});
+    const read = () => {
+      if (document.hidden) return;
+      invoke<Status>("performance_status").then(s => { if (alive) setStatus(s); }).catch(() => {});
+    };
     read();
     const id = setInterval(read, intervalMs);
-    return () => { alive = false; clearInterval(id); };
+    const onVis = () => { if (!document.hidden) read(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { alive = false; clearInterval(id); document.removeEventListener("visibilitychange", onVis); };
   }, [intervalMs]);
   return status;
 }

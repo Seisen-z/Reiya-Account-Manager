@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect, FC } from "react";
 import ReactDOM from "react-dom";
-import { motion, AnimatePresence } from "motion/react";
 
 export interface TooltipProps {
   content: React.ReactNode;
@@ -49,6 +48,7 @@ export const Tooltip: FC<TooltipProps> = ({
 
   const handleMouseEnter = () => {
     updateCoords();
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
     timeoutRef.current = setTimeout(() => {
       updateCoords();
       setIsVisible(true);
@@ -58,19 +58,23 @@ export const Tooltip: FC<TooltipProps> = ({
   const handleMouseLeave = () => {
     if (timeoutRef.current) {
       clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
     }
     setIsVisible(false);
   };
 
+  useEffect(() => () => {
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+  }, []);
+
   useEffect(() => {
-    if (isVisible) {
-      window.addEventListener("scroll", updateCoords, true);
-      window.addEventListener("resize", updateCoords);
-      return () => {
-        window.removeEventListener("scroll", updateCoords, true);
-        window.removeEventListener("resize", updateCoords);
-      };
-    }
+    if (!isVisible) return;
+    window.addEventListener("scroll", updateCoords, true);
+    window.addEventListener("resize", updateCoords);
+    return () => {
+      window.removeEventListener("scroll", updateCoords, true);
+      window.removeEventListener("resize", updateCoords);
+    };
   }, [isVisible]);
 
   const getTransform = () => {
@@ -98,39 +102,32 @@ export const Tooltip: FC<TooltipProps> = ({
       className={className}
     >
       {children}
-      {typeof document !== "undefined" &&
+      {typeof document !== "undefined" && isVisible && content &&
         ReactDOM.createPortal(
-          <AnimatePresence>
-            {isVisible && content && (
-              <motion.div
-                initial={{ opacity: 0, scale: 0.92 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.92 }}
-                transition={{ duration: 0.12, ease: "easeOut" }}
-                style={{
-                  position: "fixed",
-                  top: coords.top,
-                  left: coords.left,
-                  transform: getTransform(),
-                  zIndex: 99999,
-                  pointerEvents: "none",
-                  whiteSpace: "nowrap",
-                  padding: "4px 9px",
-                  borderRadius: 6,
-                  background: "rgba(18, 18, 18, 0.96)",
-                  backdropFilter: "blur(14px)",
-                  border: "1px solid var(--g07)",
-                  color: "var(--t1)",
-                  fontSize: 10.5,
-                  fontWeight: 700,
-                  boxShadow: "0 8px 24px rgba(0,0,0,0.7), 0 0 1px rgba(255,255,255,0.15)",
-                  lineHeight: 1.3,
-                }}
-              >
-                {content}
-              </motion.div>
-            )}
-          </AnimatePresence>,
+          <div
+            style={{
+              position: "fixed",
+              top: coords.top,
+              left: coords.left,
+              transform: getTransform(),
+              zIndex: 99999,
+              pointerEvents: "none",
+              whiteSpace: "nowrap",
+              padding: "4px 9px",
+              borderRadius: 6,
+              background: "rgba(18, 18, 18, 0.96)",
+              backdropFilter: "blur(14px)",
+              border: "1px solid var(--g07)",
+              color: "var(--t1)",
+              fontSize: 10.5,
+              fontWeight: 700,
+              boxShadow: "0 8px 24px rgba(0,0,0,0.7), 0 0 1px rgba(255,255,255,0.15)",
+              lineHeight: 1.3,
+              animation: "reiyaTooltipIn .12s ease-out",
+            }}
+          >
+            {content}
+          </div>,
           document.body
         )}
     </div>

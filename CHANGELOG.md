@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.5.3 - 2026-12-31 - Background updater, power tools, live seasonal themes & guided tour
+
+### Added
+- **In-app background updater**: Download Reiya updates with live MB progress while continuing to use the app, with **Hide** (live progress badge in the top bar), **Stop Download**, and **Restart Reiya** once ready.
+- **Interactive App Guide & visible `Ctrl+K` shortcut**: New users now get a 7-step interactive spotlight walkthrough highlighting key features right inside the app, replayable anytime via the `?` button, Reiya menu, or `Ctrl+K`. The top bar now displays a visible **Quick `Ctrl+K`** button, and `Ctrl+K` includes instant window and performance actions.
+- **Global Hotkeys (works inside Roblox)**: System-wide shortcuts (`Ctrl+Shift+F9` Sort Windows, `Ctrl+Shift+F10` Toggle Mute Alts, `Ctrl+Shift+F11` Free RAM) toggleable in Performance.
+- **Performance power controls**: Added **Free RAM now**, **Mute / Unmute alts**, **Auto-mute alts on launch**, live PC CPU/RAM & Roblox resource meters, and a live **Running Roblox clients** list with per-client Focus, Hide, Pin on top, Trim RAM, and Close buttons.
+- **Windows layout presets & borderless mode**: Save, 1-click apply, and delete named window tiling presets on the Windows page, plus batch **Borderless all / Restore borders**, **Minimize all**, **Show all**, and **Close all** controls.
+- **Launch Group automation**: Assign a Performance profile, AFK auto-restart interval, and **Daily scheduled launch** time (`HH:MM`) to any Launch Group, plus one-click **Launch Groups**, **Sort Windows**, and **Close All Roblox** from the system tray.
+- **Server & moderation tools**: Join a player by Roblox username or find the lowest-player public server directly from the Launch Bar; open a pre-authenticated Roblox moderation window to acknowledge warnings with automatic re-check on close; filter Accounts by health status with **Re-check issues** and **Copy list**.
+
+### Improved
+- **Live animated seasonal themes**: Replaced ~15 MB of static theme PNGs with lightweight procedural canvas backdrops (snowflakes & aurora for Christmas, fireworks & skyline for New Year, floating sky lanterns for Lunar New Year, orbiting horizon for Earth Day, sunbeams & butterflies for Easter, moon & embers for Halloween, hearts for Valentine's, and clovers for St. Patrick's) with matching vector previews and translucent frosted cards.
+- **Major speed & memory optimizations**: Removed unused `recharts` and `motion/react` bundles, lazy-loaded modals and secondary pages, added stat-validated in-memory caches for `accounts.json` and `settings.json`, cached static PC hardware lookups, batched avatar fetches, eliminated 60 FPS layout reflows in `NowPlaying`, and paused background polling while hidden.
+
 ## v1.5.2 - 2026-12-30 - Faster account checks and moderation false-positive fixes
 
 ### Fixed

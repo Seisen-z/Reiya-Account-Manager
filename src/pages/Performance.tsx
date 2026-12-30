@@ -2,8 +2,11 @@ import { useLanguage } from "../context/LanguageContext";
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useNavigate } from "react-router-dom";
-import { LuCpu, LuGauge, LuSlidersHorizontal } from "react-icons/lu";
-import { idle, matches, PRESETS, room, usePerformance, useStatus, type Perf, type PcInfo } from "../lib/performance";
+import {
+  LuCpu, LuEye, LuGauge, LuMinimize2, LuPin, LuSlidersHorizontal,
+  LuVolume2, LuVolumeX, LuX, LuZap,
+} from "react-icons/lu";
+import { idle, matches, PRESETS, room, usePerformance, useStatus, type Client, type Perf, type PcInfo } from "../lib/performance";
 import { ToggleSwitch } from "../components/SettingControls";
 import { NumberBox, Row, Segmented, Select } from "../components/Rows";
 import { useToast } from "../components/Toast";
@@ -37,6 +40,9 @@ export default function Performance() {
   const [planned, setPlanned] = useState(() => Number(localStorage.getItem("reiya_planned_clients")) || 2);
   const [measured, setMeasured] = useState("");
   const [active, setActive] = useState(SECTIONS[0].id);
+  const [trimming, setTrimming] = useState(false);
+  const [altsMuted, setAltsMuted] = useState(false);
+  const [muting, setMuting] = useState(false);
 
   const measurePc = useCallback(() => invoke<PcInfo>("performance_pc").then(info => { setPc(info); return info; }), []);
   useEffect(() => {
@@ -92,6 +98,45 @@ export default function Performance() {
   };
   const set = <K extends keyof Perf>(key: K) => (value: Perf[K]) => update({ [key]: value });
 
+  const handleTrimNow = async () => {
+    if (trimming) return;
+    setTrimming(true);
+    try {
+      const res = await invoke<{ count: number; freedMb: number }>("performance_trim_now");
+      if (res.count === 0) toast.info(t("ui_no_roblox_windows_are_open"));
+      else toast.success(t("perf_trimmed_msg").replace("{1}", String(res.freedMb)).replace("{2}", String(res.count)));
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setTrimming(false);
+    }
+  };
+
+  const handleToggleMuteAlts = async () => {
+    if (muting) return;
+    setMuting(true);
+    const next = !altsMuted;
+    try {
+      const count = await invoke<number>("performance_mute_alts", { muted: next });
+      setAltsMuted(next);
+      if (count === 0) toast.info(t("perf_mute_none"));
+      else toast.success(t(next ? "perf_alts_muted" : "perf_alts_unmuted").replace("{1}", String(count)));
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setMuting(false);
+    }
+  };
+
+  const windowAction = (hwnd: number, action: "show" | "minimize" | "topmost_on" | "topmost_off" | "borderless_on" | "borderless_off" | "trim") =>
+    invoke("performance_window", { hwnd, action }).catch(e => toast.error(String(e)));
+
+  const closeClient = async (c: Client) => {
+    if (await confirmDialog({ title: t("np_close_title").replace("{name}", c.username ?? "Roblox"), confirmLabel: t("close_btn"), danger: true })) {
+      invoke("kill_session", { pid: c.pid }).catch(e => toast.error(String(e)));
+    }
+  };
+
   return (
     <div className="settings">
       <nav className="settings-nav" aria-label={t("ui_performance_sections")}>
@@ -110,6 +155,98 @@ export default function Performance() {
           </div>
           <span className="row-desc">{current ? t(current.name) : t("ui_custom_setup")}</span>
         </div>
+
+        {status && (
+          <div className="settings-group" style={{ padding: "12px 16px", display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, alignItems: "center" }}>
+              {(() => {
+                const clients = status.clients;
+                const rbxRamMb = clients.reduce((sum, c) => sum + c.memoryMb, 0);
+                const rbxCpu = clients.reduce((sum, c) => sum + c.cpu, 0);
+                const cpuPct = Math.min(100, Math.max(0, Math.round(status.cpu)));
+                const ramPct = Math.min(100, Math.max(0, Math.round(status.memoryPercent)));
+                const tone = (pct: number) => pct >= 85 ? "var(--red)" : pct >= 65 ? "var(--amber)" : "var(--green)";
+                const meter = (label: string, val: string, pct: number) => (
+                  <div key={label} style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, fontWeight: 700 }}>
+                      <span style={{ color: "var(--t2)" }}>{label}</span>
+                      <span style={{ color: "var(--t1)", fontVariantNumeric: "tabular-nums" }}>{val}</span>
+                    </div>
+                    <div style={{ height: 5, borderRadius: 99, background: "var(--surface-3)", overflow: "hidden" }}>
+                      <div style={{ height: "100%", width: `${pct}%`, borderRadius: 99, background: tone(pct), transition: "width .35s ease" }} />
+                    </div>
+                  </div>
+                );
+                return (
+                  <>
+                    {meter("PC CPU", `${cpuPct}%`, cpuPct)}
+                    {meter("PC RAM", `${ramPct}%`, ramPct)}
+                    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: "var(--t2)" }}>{t("perf_live_roblox")}</div>
+                      <div style={{ fontSize: 12.5, fontWeight: 800, color: "var(--t1)", fontVariantNumeric: "tabular-nums" }}>
+                        {clients.length > 0
+                          ? `${clients.length} · ${rbxRamMb >= 1024 ? `${(rbxRamMb / 1024).toFixed(1)} GB` : `${Math.round(rbxRamMb)} MB`} · ${Math.round(rbxCpu)}% CPU`
+                          : t("perf_live_none")}
+                      </div>
+                    </div>
+                    {clients.length > 0 && (
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                        <button className="btn btn-ghost" style={{ display: "flex", alignItems: "center", gap: 5, padding: "6px 10px", fontSize: 11.5 }}
+                          disabled={trimming} onClick={handleTrimNow}>
+                          <LuZap size={12} /> {trimming ? t("perf_trimming") : t("perf_trim_now")}
+                        </button>
+                        <button className={`btn ${altsMuted ? "btn-primary" : "btn-ghost"}`} style={{ display: "flex", alignItems: "center", gap: 5, padding: "6px 10px", fontSize: 11.5 }}
+                          disabled={muting} onClick={handleToggleMuteAlts}>
+                          {altsMuted ? <LuVolumeX size={12} /> : <LuVolume2 size={12} />}
+                          {t(altsMuted ? "perf_unmute_alts" : "perf_mute_alts")}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+
+            {status.clients.length > 0 && (
+              <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ fontSize: 11, fontWeight: 800, color: "var(--t2)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  {t("perf_running_clients")} · {status.clients.length}
+                </div>
+                {status.clients.map(c => (
+                  <div key={c.pid} style={{
+                    display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap",
+                    padding: "6px 8px", borderRadius: 8, background: "var(--surface-2)",
+                  }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flex: "1 1 160px", minWidth: 0 }}>
+                      {c.avatarUrl && <img src={c.avatarUrl} alt="" width={24} height={24} style={{ borderRadius: 6, flexShrink: 0 }} />}
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 12, fontWeight: 800, color: "var(--t1)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {c.username ?? `Roblox ${c.pid}`}
+                          {c.main && <span style={{ marginLeft: 6, fontSize: 10, padding: "1px 6px", borderRadius: 99, background: "var(--accent)", color: "var(--accent-text)" }}>MAIN</span>}
+                          {c.cpuCap != null && <span style={{ marginLeft: 6, fontSize: 10, padding: "1px 6px", borderRadius: 99, background: "var(--surface-3)", color: "var(--t2)" }}>{c.cpuCap}% CPU</span>}
+                        </div>
+                        <div style={{ fontSize: 11, color: "var(--t2)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {c.gameName ?? "Roblox"}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 12, fontSize: 11.5, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: "var(--t2)" }}>
+                      <span>CPU <b style={{ color: "var(--t1)" }}>{c.cpu.toFixed(1)}%</b></span>
+                      <span>RAM <b style={{ color: "var(--t1)" }}>{c.memoryMb} MB</b></span>
+                    </div>
+                    <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                      <button className="btn btn-ghost" style={{ padding: "5px 7px" }} title={t("np_focus")} aria-label={t("np_focus")} onClick={() => windowAction(c.hwnd, "show")}><LuEye size={12} /></button>
+                      <button className="btn btn-ghost" style={{ padding: "5px 7px" }} title={t("np_hide")} aria-label={t("np_hide")} onClick={() => windowAction(c.hwnd, "minimize")}><LuMinimize2 size={12} /></button>
+                      <button className={`btn ${c.topmost ? "btn-primary" : "btn-ghost"}`} style={{ padding: "5px 7px" }} title={t(c.topmost ? "np_unpin_top" : "np_pin_top")} aria-label={t(c.topmost ? "np_unpin_top" : "np_pin_top")} onClick={() => windowAction(c.hwnd, c.topmost ? "topmost_off" : "topmost_on")}><LuPin size={12} /></button>
+                      <button className="btn btn-ghost" style={{ padding: "5px 7px" }} title={t("perf_trim_one")} aria-label={t("perf_trim_one")} onClick={() => { windowAction(c.hwnd, "trim"); toast.info(t("perf_trimmed_one").replace("{1}", c.username ?? `Roblox ${c.pid}`)); }}><LuZap size={12} /></button>
+                      <button className="btn btn-ghost" style={{ padding: "5px 7px" }} title={t("np_close")} aria-label={t("np_close")} onClick={() => void closeClient(c)}><LuX size={12} /></button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {pc && (
           <div className="settings-group" style={{ padding: "14px 18px" }}>
@@ -258,6 +395,22 @@ export default function Performance() {
             <Row title={t("np_stay_connected")} desc={t("ui_nudges_each_camera_now_and_then")}>
               {perf.antiAfk && <NumberBox value={perf.antiAfkMin} min={1} max={19} unit="min" onCommit={set("antiAfkMin")} />}
               <ToggleSwitch value={perf.antiAfk} onChange={set("antiAfk")} />
+            </Row>
+            <Row title={t("perf_auto_mute_title")} desc={t("perf_auto_mute_desc")}>
+              <ToggleSwitch value={perf.autoMuteAlts} onChange={set("autoMuteAlts")} />
+            </Row>
+            <Row
+              title={t("perf_hotkeys_title")}
+              desc={
+                <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 2 }}>
+                  <span>{t("perf_hotkeys_desc")}</span>
+                  <kbd className="topbar-kbd">Ctrl+Shift+F9</kbd><span>{t("ui_arrange_now")}</span>
+                  <kbd className="topbar-kbd">Ctrl+Shift+F10</kbd><span>{t("perf_mute_alts")}</span>
+                  <kbd className="topbar-kbd">Ctrl+Shift+F11</kbd><span>{t("perf_trim_now")}</span>
+                </span>
+              }
+            >
+              <ToggleSwitch value={perf.globalHotkeys} onChange={set("globalHotkeys")} />
             </Row>
           </div>
         </section>

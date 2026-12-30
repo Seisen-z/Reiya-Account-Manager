@@ -1,5 +1,5 @@
 import { FC } from "react";
-import { XIcon, PlayIcon, ShieldCheckIcon, TrashIcon, LayoutIcon, SlidersIcon, CheckIcon } from "./Icons";
+import { XIcon, PlayIcon, ShieldCheckIcon, TrashIcon, LayoutIcon, SlidersIcon, CheckIcon, CopyIcon } from "./Icons";
 import { useLanguage } from "../context/LanguageContext";
 
 /* ── Bulk Action Button ── */
@@ -38,12 +38,13 @@ export const BulkActionBar: FC<{
   onValidateAll: () => void;
   onMoveToGroup: () => void;
   onApplyLaunchPreset: () => void;
+  onExportSelected?: () => void;
   onSelectAll: () => void;
   onDeleteAll: () => void;
   onClearSelection: () => void;
 }> = ({
   selectedCount, visibleCount, bulkLaunching, bulkStatus,
-  onLaunchAll, onValidateAll, onMoveToGroup, onApplyLaunchPreset, onSelectAll, onDeleteAll, onClearSelection,
+  onLaunchAll, onValidateAll, onMoveToGroup, onApplyLaunchPreset, onExportSelected, onSelectAll, onDeleteAll, onClearSelection,
 }) => {
   const { t } = useLanguage();
   if (selectedCount === 0) return null;
@@ -66,6 +67,9 @@ export const BulkActionBar: FC<{
       <BulkBtn icon={<ShieldCheckIcon size={12} />} label={t("accp_bulk_check")} onClick={onValidateAll} disabled={bulkLaunching} />
       <BulkBtn icon={<LayoutIcon size={12} />} label={t("accp_bulk_group")} onClick={onMoveToGroup} disabled={bulkLaunching} />
       <BulkBtn icon={<SlidersIcon size={12} />} label={t("accp_bulk_edit")} onClick={onApplyLaunchPreset} disabled={bulkLaunching} accent="#A3A3A3" />
+      {onExportSelected && (
+        <BulkBtn icon={<CopyIcon size={12} />} label={t("accp_export_selected")} onClick={onExportSelected} disabled={bulkLaunching} />
+      )}
       <BulkBtn icon={<TrashIcon size={12} />} label={t("accp_bulk_remove")} onClick={onDeleteAll} disabled={bulkLaunching} danger />
       {bulkStatus && (
         <span style={{ fontSize: 11, color: "var(--t2)", marginLeft: "auto", fontWeight: 600 }}>{bulkStatus}</span>

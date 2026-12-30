@@ -73,6 +73,7 @@ export const RobloxCanvasEditor: FC<{
   };
 
   const refresh = useCallback(async () => {
+    if (document.hidden) return;
     try {
       const r = await invoke<{ windows: RbxWindow[]; monitors: Monitor[] }>("get_roblox_windows");
       setMonitors(r.monitors ?? []);
@@ -82,7 +83,9 @@ export const RobloxCanvasEditor: FC<{
   useEffect(() => {
     refresh();
     const id = setInterval(refresh, 1000);
-    return () => clearInterval(id);
+    const onVis = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onVis); };
   }, [refresh]);
 
   const mon = monitors.find(m => m.name === activeName) ?? monitors.find(m => m.primary) ?? monitors[0];
@@ -369,10 +372,15 @@ export const MonitorPicker: FC<{ value: string[] | undefined; onChange: (v: stri
   const { t } = useLanguage();
   const [mons, setMons] = useState<Monitor[]>([]);
   useEffect(() => {
-    const load = () => invoke<Monitor[]>("get_monitors").then(setMons).catch(() => {});
+    const load = () => {
+      if (document.hidden) return;
+      invoke<Monitor[]>("get_monitors").then(setMons).catch(() => {});
+    };
     load();
     const id = setInterval(load, 3000); // pick up plugged/unplugged screens
-    return () => clearInterval(id);
+    const onVis = () => { if (!document.hidden) load(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onVis); };
   }, []);
   const sel = value ?? [];
   const isOn = (m: Monitor) => (sel.length ? sel.includes(m.name) : m.primary);

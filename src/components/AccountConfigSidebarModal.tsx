@@ -418,6 +418,18 @@ export const AccountConfigSidebarModal: FC<{
                     {account.status_reason}
                   </div>
                 )}
+                {account.cookie_status === "Banned" && (
+                  <button
+                    onClick={() => void invoke("open_moderation_window", { userId: account.user_id }).catch(() => {})}
+                    className="btn btn-ghost"
+                    style={{
+                      width: "100%", height: 30, fontSize: 11, fontWeight: 700, borderRadius: 8,
+                      border: "1px solid rgba(248,113,113,0.35)", color: "var(--red)",
+                    }}
+                  >
+                    {t("fix_moderation_menu")}
+                  </button>
+                )}
               </div>
 
               <div style={{ display: "flex", gap: 16, marginTop: 4 }}>

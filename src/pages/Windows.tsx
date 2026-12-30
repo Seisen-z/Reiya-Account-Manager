@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { LuBookmark, LuMaximize2, LuPlus, LuTrash2 } from "react-icons/lu";
 import { useLanguage } from "../context/LanguageContext";
 import { RobloxCanvasEditor, MonitorPicker, type Monitor, type Slot } from "../components/RobloxCanvasEditor";
 import { NumberBox, Row, Segmented, Select } from "../components/Rows";
@@ -26,14 +27,47 @@ const DEFAULTS = {
 
 const STYLES = ["auto", "grid", "mixed", "columns", "rows", "main-left", "main-top", "compact", "compact-center", "compact-column", "cascade"] as const;
 
+type WindowLayoutState = typeof DEFAULTS;
+interface WindowPreset {
+  id: string;
+  name: string;
+  config: Omit<WindowLayoutState, "AutoSortRoblox">;
+}
+const PRESETS_KEY = "reiya_window_presets";
+
+function loadWindowPresets(): WindowPreset[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PRESETS_KEY) ?? "[]");
+    return Array.isArray(raw) ? raw.filter(p => p && typeof p.id === "string" && typeof p.name === "string" && p.config) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveWindowPresets(list: WindowPreset[]) {
+  try { localStorage.setItem(PRESETS_KEY, JSON.stringify(list)); } catch { /* ignore quota */ }
+}
+
+const thumbCache = new Map<string, number[][]>();
+
 /** Small drawing of a layout, computed by the same Rust code that does the sorting. */
-function StyleThumb({ style, k, area, fw, fh, active, label, onPick }: {
+const StyleThumb = memo(function StyleThumb({ style, k, area, fw, fh, active, label, onPick }: {
   style: string; k: number; area: { w: number; h: number }; fw: number; fh: number; active: boolean; label: string; onPick: () => void;
 }) {
-  const [cells, setCells] = useState<number[][]>([]);
+  const key = `${style}:${area.w}x${area.h}:${k}:${fw}x${fh}`;
+  const [cells, setCells] = useState<number[][]>(() => thumbCache.get(key) ?? []);
   useEffect(() => {
-    invoke<number[][]>("rbx_style_preview", { style, w: area.w, h: area.h, k, fw, fh }).then(setCells).catch(() => {});
-  }, [style, k, area.w, area.h, fw, fh]);
+    const cached = thumbCache.get(key);
+    if (cached) { setCells(cached); return; }
+    let alive = true;
+    invoke<number[][]>("rbx_style_preview", { style, w: area.w, h: area.h, k, fw, fh })
+      .then(res => {
+        thumbCache.set(key, res);
+        if (alive) setCells(res);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [key, style, k, area.w, area.h, fw, fh]);
   return (
     <button onClick={onPick} aria-pressed={active} style={{
       cursor: "pointer", padding: 5, borderRadius: 9, minWidth: 0, color: active ? "var(--t1)" : "var(--t2)",
@@ -51,7 +85,7 @@ function StyleThumb({ style, k, area, fw, fh, active, label, onPick }: {
       <div style={{ fontSize: 10, fontWeight: 700, marginTop: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={label}>{label}</div>
     </button>
   );
-}
+});
 
 export default function WindowsPage() {
   const { t } = useLanguage();
@@ -66,6 +100,9 @@ export default function WindowsPage() {
   const [sorted, setSorted] = useState<number[]>([]);
   const [cells, setCells] = useState<number[][]>([]);
   const [accounts, setAccounts] = useState<{ user_id: number; username: string }[]>([]);
+  const [presets, setPresets] = useState<WindowPreset[]>(() => loadWindowPresets());
+  const [addingPreset, setAddingPreset] = useState(false);
+  const [presetName, setPresetName] = useState("");
 
   useEffect(() => {
     invoke<any>("get_settings").then(data => {
@@ -74,13 +111,16 @@ export default function WindowsPage() {
     }).catch(() => setS({ ...DEFAULTS }));
     invoke<{ user_id: number; username: string }[]>("get_accounts").then(setAccounts).catch(() => {});
     const load = () => {
+      if (document.hidden) return;
       invoke<{ windows: { hwnd: number }[]; monitors: Monitor[] }>("get_roblox_windows")
         .then(r => { setOpenWindows(r.windows.map(w => w.hwnd)); setMonitors(r.monitors ?? []); }).catch(() => {});
       invoke<number[]>("rbx_sorted").then(setSorted).catch(() => {});
     };
     load();
     const id = setInterval(load, 1500);
-    return () => clearInterval(id);
+    const onVis = () => { if (!document.hidden) load(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onVis); };
   }, []);
 
   const update = useCallback((key: keyof typeof DEFAULTS, value: any) => {
@@ -119,6 +159,57 @@ export default function WindowsPage() {
     invoke("rbx_sort_now").catch(e => toast.error(String(e)));
   };
 
+  const batchWindowAction = async (action: "minimize" | "show" | "borderless_on" | "borderless_off") => {
+    if (!openWindows.length) return;
+    await Promise.allSettled(openWindows.map(hwnd => invoke("performance_window", { hwnd, action })));
+  };
+
+  const anyBorderless = clients.some(c => c.borderless);
+
+  const handleSavePreset = () => {
+    const trimmed = presetName.trim();
+    if (!trimmed) return;
+    const { AutoSortRoblox: _ignore, ...config } = s;
+    const next: WindowPreset[] = [
+      ...presets.filter(p => p.name.toLowerCase() !== trimmed.toLowerCase()),
+      { id: `${Date.now()}`, name: trimmed, config },
+    ];
+    setPresets(next);
+    saveWindowPresets(next);
+    setPresetName("");
+    setAddingPreset(false);
+    toast.success(t("win_preset_saved").replace("{1}", trimmed));
+  };
+
+  const handleApplyPreset = async (preset: WindowPreset) => {
+    const merged = { ...s, ...preset.config };
+    setS(merged);
+    for (const [k, v] of Object.entries(preset.config)) {
+      saver.set(k, v);
+    }
+    await saver.flush();
+    if (openWindows.length > 0) {
+      invoke("rbx_sort_now").catch(() => {});
+    }
+    toast.success(t("win_preset_applied").replace("{1}", preset.name));
+  };
+
+  const handleDeletePreset = (id: string) => {
+    const next = presets.filter(p => p.id !== id);
+    setPresets(next);
+    saveWindowPresets(next);
+  };
+
+  const closeAllWindows = async () => {
+    if (!openWindows.length) return;
+    try {
+      await invoke("kill_all_sessions");
+      toast.info(t("win_closed_all"));
+    } catch (e) {
+      toast.error(String(e));
+    }
+  };
+
   return (
     <div className="scroll" style={{ height: "100%", overflowY: "auto", padding: "14px 26px 32px" }}>
       <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 16, flexWrap: "wrap", marginBottom: 14 }}>
@@ -128,14 +219,82 @@ export default function WindowsPage() {
             {openWindows.length ? t("ui_roblox_windows_open").replace("{1}", String(openWindows.length)) : t("ui_no_roblox_windows_are_open")}
           </p>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <Segmented value={canvas ? "canvas" : "builtin"} onChange={v => update("AutoSortMode", v)} options={[["builtin", t("sort_mode_builtin")], ["canvas", t("sort_mode_canvas")]]} />
           <label style={{ display: "flex", alignItems: "center", gap: 9, fontSize: 12.5, fontWeight: 800 }}>
             {t("auto_sort_roblox")}
             <ToggleSwitch value={s.AutoSortRoblox} onChange={v => update("AutoSortRoblox", v)} />
           </label>
+          {openWindows.length > 0 && (
+            <>
+              <button className={`btn ${anyBorderless ? "btn-primary" : "btn-ghost"}`}
+                style={{ display: "flex", alignItems: "center", gap: 5 }}
+                onClick={() => void batchWindowAction(anyBorderless ? "borderless_off" : "borderless_on")}>
+                <LuMaximize2 size={12} /> {t(anyBorderless ? "win_restore_borders" : "win_borderless_all")}
+              </button>
+              <button className="btn btn-ghost" onClick={() => void batchWindowAction("minimize")}>{t("win_minimize_all")}</button>
+              <button className="btn btn-ghost" onClick={() => void batchWindowAction("show")}>{t("win_show_all")}</button>
+              <button className="btn btn-danger" onClick={() => void closeAllWindows()}>{t("win_close_all")}</button>
+            </>
+          )}
           <button className="btn btn-primary" onClick={arrange}>{t("ui_arrange_now")}</button>
         </div>
+      </div>
+
+      {/* Saved Layout Presets Bar */}
+      <div className="settings-group" style={{ padding: "10px 14px", marginBottom: 14, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, fontWeight: 800, color: "var(--t2)" }}>
+          <LuBookmark size={13} /> {t("win_presets")}
+        </span>
+        {presets.map(p => (
+          <div key={p.id} style={{ display: "inline-flex", alignItems: "center", borderRadius: 99, background: "var(--surface-2)", border: "1px solid var(--border)", overflow: "hidden" }}>
+            <button
+              className="btn btn-ghost"
+              style={{ border: "none", borderRadius: 0, padding: "4px 10px", fontSize: 11.5, fontWeight: 700 }}
+              onClick={() => void handleApplyPreset(p)}
+            >
+              {p.name}
+            </button>
+            <button
+              className="btn btn-ghost"
+              style={{ border: "none", borderRadius: 0, padding: "4px 7px", color: "var(--t3)" }}
+              aria-label={t("ui_delete")}
+              title={t("ui_delete")}
+              onClick={() => handleDeletePreset(p.id)}
+            >
+              <LuTrash2 size={11} />
+            </button>
+          </div>
+        ))}
+        {addingPreset ? (
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <input
+              autoFocus
+              className="field"
+              value={presetName}
+              placeholder={t("win_preset_placeholder")}
+              onChange={e => setPresetName(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === "Enter") handleSavePreset();
+                else if (e.key === "Escape") { setAddingPreset(false); setPresetName(""); }
+              }}
+              style={{ width: 170, padding: "4px 9px", fontSize: 11.5 }}
+            />
+            <button className="btn btn-primary" style={{ padding: "4px 10px", fontSize: 11.5 }} onClick={handleSavePreset}>{t("save")}</button>
+            <button className="btn btn-ghost" style={{ padding: "4px 8px", fontSize: 11.5 }} onClick={() => { setAddingPreset(false); setPresetName(""); }}>{t("cancel")}</button>
+          </div>
+        ) : (
+          <button
+            className="btn btn-ghost"
+            style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "4px 10px", fontSize: 11.5 }}
+            onClick={() => setAddingPreset(true)}
+          >
+            <LuPlus size={12} /> {t("win_preset_save")}
+          </button>
+        )}
+        {presets.length === 0 && !addingPreset && (
+          <span className="row-desc" style={{ marginTop: 0 }}>{t("win_preset_hint")}</span>
+        )}
       </div>
 
       {canvas ? (
@@ -148,7 +307,7 @@ export default function WindowsPage() {
             </div>
           } />
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "270px minmax(0, 760px) 300px", justifyContent: "space-between", gap: 18, alignItems: "start" }}>
+        <div className="windows-layout-grid">
           <section>
             <h2 style={{ fontSize: 11.5, fontWeight: 800, marginBottom: 8 }}>{t("auto_sort_style")}</h2>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>

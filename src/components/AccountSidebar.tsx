@@ -1,6 +1,6 @@
 import type { LaunchFeedback } from "../lib/useAccountLauncher";
 import { AccountLaunchStatus } from "./AccountLaunchStatus";
-import { FC, Fragment, useState } from "react";
+import { FC, Fragment, memo, useRef, useState } from "react";
 import { useLanguage } from "../context/LanguageContext";
 import { CheckIcon, PinIcon, PlusIcon, SearchIcon, RefreshIcon, XIcon, LoaderIcon } from "./Icons";
 import { Account, timeAgo } from "../pages/Home";
@@ -52,24 +52,35 @@ function accountStatus(account: Account, isActive: boolean, activeGame: string |
   return { color: "var(--t3)", text: t("acc_status_unknown"), pulse: false, tip: "" };
 }
 
-function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame, isSelected, isChecked, showCheckbox, onToggleCheck, checking, health, checkError, onCheck, onSelect, onDoubleClick, onContextMenu, onToggleFav }: {
-  account: Account; launchState?: LaunchFeedback; onRetryLaunch: () => void; isActive: boolean; activeGame?: string;
-  isSelected: boolean; isChecked: boolean; showCheckbox: boolean; onToggleCheck: () => void;
+interface AccountRowHandlers {
+  onRetryLaunch: (userId: number) => void;
+  onToggleCheck: (userId: number) => void;
+  onCheck: (userId: number) => void;
+  onSelect: (userId: number) => void;
+  onDoubleClick: (userId: number) => void;
+  onContextMenu: (e: React.MouseEvent, account: Account) => void;
+  onToggleFav: (userId: number) => void;
+}
+
+const AccountRow = memo(function AccountRow({ account, launchState, isActive, activeGame, isSelected, isChecked, showCheckbox, checking, health, checkError, handlersRef }: {
+  account: Account; launchState?: LaunchFeedback; isActive: boolean; activeGame?: string;
+  isSelected: boolean; isChecked: boolean; showCheckbox: boolean;
   checking: boolean; health: Health; checkError?: string;
-  onCheck: () => void; onSelect: () => void; onDoubleClick: () => void;
-  onContextMenu: (e: React.MouseEvent) => void;
-  onToggleFav: () => void;
+  handlersRef: React.RefObject<AccountRowHandlers>;
 }) {
   const [hov, setHov] = useState(false);
   const { t } = useLanguage();
   const status = accountStatus(account, isActive, activeGame, checking, health, checkError, t);
   const launchPhase = launchState?.phase;
   const checkboxVisible = showCheckbox || hov || isChecked;
+  const uid = account.user_id;
 
   return (
     <div
       onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
-      onClick={onSelect} onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
+      onClick={() => handlersRef.current.onSelect(uid)}
+      onDoubleClick={() => handlersRef.current.onDoubleClick(uid)}
+      onContextMenu={e => handlersRef.current.onContextMenu(e, account)}
       title={status.tip ? `${status.tip}\n${t("acc_row_hint")}` : t("acc_row_hint")}
       className="acc-row"
       style={{
@@ -83,7 +94,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
       <div style={{ width: checkboxVisible ? 16 : 0, overflow: "hidden", flexShrink: 0, transition: "width .12s" }}>
         <Tooltip content={isChecked ? t("acc_untick") : t("acc_tick")} position="right">
           <div
-            onClick={e => { e.stopPropagation(); onToggleCheck(); }}
+            onClick={e => { e.stopPropagation(); handlersRef.current.onToggleCheck(uid); }}
             onDoubleClick={e => e.stopPropagation()}
             style={{
               width: 16, height: 16, borderRadius: 5,
@@ -99,7 +110,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
       {/* Avatar with status dot */}
       <div className="acc-row-face" style={{ position: "relative", flexShrink: 0 }}>
         {account.avatar_url
-          ? <img src={account.avatar_url} alt="" style={{ width: 38, height: 38, borderRadius: "50%", objectFit: "cover", border: `2px solid ${isSelected ? "var(--g20)" : "transparent"}` }} />
+          ? <img src={account.avatar_url} alt="" loading="lazy" decoding="async" style={{ width: 38, height: 38, borderRadius: "50%", objectFit: "cover", border: `2px solid ${isSelected ? "var(--g20)" : "transparent"}` }} />
           : <div style={{ width: 38, height: 38, borderRadius: "50%", background: "var(--surface-3)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 800, color: "var(--t2)" }}>{account.username.slice(0, 2).toUpperCase()}</div>}
         <span style={{
           position: "absolute", bottom: 0, right: 0, width: 11, height: 11, borderRadius: "50%",
@@ -119,7 +130,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
           )}
         </div>
         {launchPhase ? (
-          <AccountLaunchStatus account={account} state={launchState} running={isActive} onRetry={onRetryLaunch} />
+          <AccountLaunchStatus account={account} state={launchState} running={isActive} onRetry={() => handlersRef.current.onRetryLaunch(uid)} />
         ) : (
           <div style={{ fontSize: 10.5, fontWeight: 600, color: status.color === "var(--t3)" ? "var(--t3)" : status.color, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {status.text}
@@ -132,7 +143,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
         {(hov || checking) && (
           <Tooltip content={t("acc_recheck")} position="left">
             <button
-              onClick={e => { e.stopPropagation(); onCheck(); }}
+              onClick={e => { e.stopPropagation(); handlersRef.current.onCheck(uid); }}
               onDoubleClick={e => e.stopPropagation()}
               disabled={checking}
               aria-label={t("acc_recheck")}
@@ -145,7 +156,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
         {(hov || account.is_favorite) && (
           <Tooltip content={account.is_favorite ? t("acc_unpin") : t("acc_pin")} position="left">
             <button
-              onClick={e => { e.stopPropagation(); onToggleFav(); }}
+              onClick={e => { e.stopPropagation(); handlersRef.current.onToggleFav(uid); }}
               onDoubleClick={e => e.stopPropagation()}
               aria-label={account.is_favorite ? t("acc_unpin") : t("acc_pin")}
               style={{ width: 24, height: 24, borderRadius: 7, border: "none", background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 }}
@@ -157,7 +168,7 @@ function AccountRow({ account, launchState, onRetryLaunch, isActive, activeGame,
       </div>
     </div>
   );
-}
+});
 
 function SectionLabel({ children, count }: { children: React.ReactNode; count?: number }) {
   return (
@@ -212,6 +223,25 @@ export const AccountSidebar: FC<{
   const { t } = useLanguage();
   const accountPlan = useAccountPlan();
   const slots = accountSlotsFull(new Set(accounts.map(account => account.user_id)).size, accountPlan.limit, accountPlan.plan, t);
+  const handlersRef = useRef<AccountRowHandlers>({
+    onRetryLaunch,
+    onToggleCheck,
+    onCheck: onCheckCookie,
+    onSelect: onSelectAccount,
+    onDoubleClick: onQuickLaunchAccount,
+    onContextMenu: onAccountContextMenu,
+    onToggleFav: onToggleFavorite,
+  });
+  handlersRef.current = {
+    onRetryLaunch,
+    onToggleCheck,
+    onCheck: onCheckCookie,
+    onSelect: onSelectAccount,
+    onDoubleClick: onQuickLaunchAccount,
+    onContextMenu: onAccountContextMenu,
+    onToggleFav: onToggleFavorite,
+  };
+
   const openAddMenu = (e: React.MouseEvent) => { e.stopPropagation(); if (!slots.full) setAddMenu(v => !v); };
   const visible = groupedAccounts.flatMap(([, accs]) => accs);
   // Pinned accounts float to the top in their own section (only in the "All" view).
@@ -256,19 +286,13 @@ export const AccountSidebar: FC<{
       isActive={activeUserIds.has(a.user_id)}
       activeGame={activeGames?.get(a.user_id)}
       launchState={launchFeedback.get(a.user_id)}
-      onRetryLaunch={() => onRetryLaunch(a.user_id)}
       isSelected={selAccount === a.user_id}
       isChecked={multiSelected.has(a.user_id)}
       showCheckbox={anyChecked}
-      onToggleCheck={() => onToggleCheck(a.user_id)}
       checking={!!checkingCookie[a.user_id]}
       health={healthStatus[a.user_id] ?? "unknown"}
       checkError={checkErrors?.[a.user_id]}
-      onCheck={() => onCheckCookie(a.user_id)}
-      onSelect={() => onSelectAccount(a.user_id)}
-      onDoubleClick={() => onQuickLaunchAccount(a.user_id)}
-      onContextMenu={(e) => onAccountContextMenu(e, a)}
-      onToggleFav={() => onToggleFavorite(a.user_id)} />
+      handlersRef={handlersRef} />
     </div>
     );
   };

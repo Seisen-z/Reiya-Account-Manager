@@ -805,10 +805,37 @@ fn load_stored() -> Vec<StoredAccount> {
     load_stored_unlocked()
 }
 
+/// Stat-validated in-memory cache of `accounts.json` to avoid re-reading and re-parsing disk
+/// on every IPC call when the file has not changed.
+struct AccountsCacheEntry {
+    path: PathBuf,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    accounts: Vec<StoredAccount>,
+}
+
+fn accounts_cache() -> &'static Mutex<Option<AccountsCacheEntry>> {
+    static CACHE: std::sync::LazyLock<Mutex<Option<AccountsCacheEntry>>> =
+        std::sync::LazyLock::new(|| Mutex::new(None));
+    &CACHE
+}
+
 fn load_stored_unlocked() -> Vec<StoredAccount> {
     let path = accounts_path();
-    if !path.exists() {
+    let Ok(meta) = fs::metadata(&path) else {
+        if let Ok(mut guard) = accounts_cache().lock() {
+            *guard = None;
+        }
         return vec![];
+    };
+    let len = meta.len();
+    let modified = meta.modified().ok();
+    if let Ok(guard) = accounts_cache().lock() {
+        if let Some(entry) = guard.as_ref() {
+            if entry.path == path && entry.len == len && entry.modified == modified {
+                return entry.accounts.clone();
+            }
+        }
     }
     let s = match fs::read_to_string(&path) {
         Ok(s) => s,
@@ -816,8 +843,18 @@ fn load_stored_unlocked() -> Vec<StoredAccount> {
         // do not touch the file; the next successful save is from fresh state.
         Err(_) => return vec![],
     };
-    match serde_json::from_str(clean_bom(&s)) {
-        Ok(v) => v,
+    match serde_json::from_str::<Vec<StoredAccount>>(clean_bom(&s)) {
+        Ok(v) => {
+            if let Ok(mut guard) = accounts_cache().lock() {
+                *guard = Some(AccountsCacheEntry {
+                    path,
+                    len,
+                    modified,
+                    accounts: v.clone(),
+                });
+            }
+            v
+        }
         Err(e) => {
             // Writers refuse to touch a damaged file, so the only copy is never overwritten.
             eprintln!("[accounts] accounts.json failed to parse: {e}");
@@ -879,7 +916,16 @@ fn write_stored_unlocked(accounts: &[StoredAccount]) -> Result<(), String> {
     if path.exists() {
         let _ = fs::copy(&path, path.with_file_name("accounts.json.bak"));
     }
-    atomic_write(&path, text).map_err(|_| "Could not save the accounts. Try again.".into())
+    atomic_write(&path, text).map_err(|_| "Could not save the accounts. Try again.".to_string())?;
+    if let Ok(mut guard) = accounts_cache().lock() {
+        *guard = fs::metadata(&path).ok().map(|meta| AccountsCacheEntry {
+            path,
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            accounts: accounts.to_vec(),
+        });
+    }
+    Ok(())
 }
 
 fn to_dto(a: &StoredAccount) -> AccountDto {
@@ -1261,29 +1307,40 @@ async fn check_login(user_id: Option<i64>, cookie: &str) -> LoginCheck {
     }
 }
 
-async fn fetch_avatar_url(user_id: i64) -> String {
-    let fallback = "https://tr.rbxcdn.com/30day-avatar-headshot/150/150/AvatarHeadshot/Png/isCircular".into();
+const FALLBACK_AVATAR_URL: &str =
+    "https://tr.rbxcdn.com/30day-avatar-headshot/150/150/AvatarHeadshot/Png/isCircular";
+
+async fn fetch_avatar_urls(user_ids: &[i64]) -> HashMap<i64, String> {
+    let mut out = HashMap::with_capacity(user_ids.len());
+    if user_ids.is_empty() {
+        return out;
+    }
     let client = http();
-    let url = format!(
-        "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={}&size=150x150&format=Png&isCircular=false",
-        user_id
-    );
-    let Ok(resp) = client.get(&url).send().await else { return fallback };
-    let Ok(json) = resp.json::<serde_json::Value>().await else { return fallback };
-    json["data"][0]["imageUrl"]
-        .as_str()
-        .unwrap_or("")
-        .to_string()
-        .pipe_if_empty(fallback)
+    for chunk in user_ids.chunks(100) {
+        let joined = chunk.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        let url = format!(
+            "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={}&size=150x150&format=Png&isCircular=false",
+            joined
+        );
+        let Ok(resp) = client.get(&url).send().await else { continue; };
+        let Ok(json) = resp.json::<serde_json::Value>().await else { continue; };
+        if let Some(items) = json.get("data").and_then(|v| v.as_array()) {
+            for item in items {
+                let Some(id) = item.get("targetId").and_then(|v| v.as_i64()) else { continue; };
+                if let Some(img) = item.get("imageUrl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    out.insert(id, img.to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
-trait PipeIfEmpty {
-    fn pipe_if_empty(self, fallback: String) -> String;
-}
-impl PipeIfEmpty for String {
-    fn pipe_if_empty(self, fallback: String) -> String {
-        if self.is_empty() { fallback } else { self }
-    }
+async fn fetch_avatar_url(user_id: i64) -> String {
+    fetch_avatar_urls(&[user_id])
+        .await
+        .remove(&user_id)
+        .unwrap_or_else(|| FALLBACK_AVATAR_URL.into())
 }
 
 async fn fetch_robux(user_id: i64, cookie: &str) -> Option<(i64, Option<String>)> {
@@ -1389,9 +1446,20 @@ fn ticket_refused(status: reqwest::StatusCode) -> String {
     }
 }
 
+fn auth_ticket_http() -> reqwest::Client {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .user_agent("RobloxAccountManagerCore")
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .expect("auth ticket client")
+    });
+    CLIENT.clone()
+}
+
 async fn get_auth_ticket(cookie: &str) -> Result<(String, Option<String>), String> {
-    let client = reqwest::Client::builder().user_agent("RobloxAccountManagerCore")
-        .timeout(std::time::Duration::from_secs(20)).build().map_err(|_| ROBLOX_UNREACHABLE)?;
+    let client = auth_ticket_http();
     // First attempt — get CSRF token from 403
     let resp = client
         .post("https://auth.roblox.com/v1/authentication-ticket")
@@ -1583,17 +1651,21 @@ async fn add_account(cookie: String) -> Result<AccountDto, String> {
     let final_cookie = rotated.unwrap_or(clean);
 
     let mut entitlement = None;
-    store_validated_account(user, final_cookie, false, &mut entitlement).await
+    store_validated_account(user, final_cookie, false, None, &mut entitlement).await
 }
 
 async fn store_validated_account(
     user: RbxAuthUser,
     cookie: String,
     bulk: bool,
+    prefetched_avatar: Option<String>,
     entitlement: &mut Option<Result<usize, String>>,
 ) -> Result<AccountDto, String> {
     let user_id = user.id;
-    let avatar_url = fetch_avatar_url(user_id).await;
+    let avatar_url = match prefetched_avatar {
+        Some(url) if !url.is_empty() => url,
+        _ => fetch_avatar_url(user_id).await,
+    };
     with_account_capacity(&[user_id], entitlement, |mut accounts| {
         let now = Utc::now();
         let index = accounts.iter().position(|a| a.user_id == user_id);
@@ -1672,26 +1744,78 @@ pub struct BulkAddResult {
 
 #[tauri::command]
 async fn add_accounts_bulk(cookies: Vec<String>) -> Vec<BulkAddResult> {
-    let mut results = Vec::new();
-    let mut entitlement = None;
-    for raw in cookies {
-        let clean = clean_cookie(&raw);
-        let preview = match raw.char_indices().nth(24) {
-            Some((end, _)) => format!("{}\u{2026}", &raw[..end]),
-            None => raw,
-        };
-        let result = if clean.is_empty() {
-            Err("Empty or invalid cookie".into())
-        } else {
-            match fetch_user_info(&clean).await {
-                Ok((user, rotated)) => store_validated_account(user, rotated.unwrap_or(clean), true, &mut entitlement).await,
-                Err(err) => Err(err),
+    use futures_util::stream::{self, StreamExt};
+
+    enum Stage {
+        Failed { preview: String, error: String },
+        Validated { preview: String, user: RbxAuthUser, cookie: String },
+    }
+
+    // Validate up to 3 cookies concurrently while preserving exact input order.
+    let staged: Vec<Stage> = stream::iter(cookies)
+        .map(|raw| async move {
+            let clean = clean_cookie(&raw);
+            let preview = match raw.char_indices().nth(24) {
+                Some((end, _)) => format!("{}\u{2026}", &raw[..end]),
+                None => raw,
+            };
+            if clean.is_empty() {
+                Stage::Failed { preview, error: "Empty or invalid cookie".into() }
+            } else {
+                match fetch_user_info(&clean).await {
+                    Ok((user, rotated)) => Stage::Validated {
+                        preview,
+                        user,
+                        cookie: rotated.unwrap_or(clean),
+                    },
+                    Err(error) => Stage::Failed { preview, error },
+                }
             }
-        };
-        results.push(match result {
-            Ok(account) => BulkAddResult { preview, success: true, username: Some(account.username), error: None },
-            Err(error) => BulkAddResult { preview, success: false, username: None, error: Some(error) },
-        });
+        })
+        .buffered(3)
+        .collect()
+        .await;
+
+    // Batch all avatar headshot lookups into 1 request per 100 accounts.
+    let valid_ids: Vec<i64> = staged
+        .iter()
+        .filter_map(|item| match item {
+            Stage::Validated { user, .. } => Some(user.id),
+            Stage::Failed { .. } => None,
+        })
+        .collect();
+    let mut avatars = fetch_avatar_urls(&valid_ids).await;
+
+    let mut results = Vec::with_capacity(staged.len());
+    let mut entitlement = None;
+    for item in staged {
+        match item {
+            Stage::Failed { preview, error } => results.push(BulkAddResult {
+                preview,
+                success: false,
+                username: None,
+                error: Some(error),
+            }),
+            Stage::Validated { preview, user, cookie } => {
+                let avatar = avatars
+                    .remove(&user.id)
+                    .unwrap_or_else(|| FALLBACK_AVATAR_URL.into());
+                match store_validated_account(user, cookie, true, Some(avatar), &mut entitlement).await {
+                    Ok(account) => results.push(BulkAddResult {
+                        preview,
+                        success: true,
+                        username: Some(account.username),
+                        error: None,
+                    }),
+                    Err(error) => results.push(BulkAddResult {
+                        preview,
+                        success: false,
+                        username: None,
+                        error: Some(error),
+                    }),
+                }
+            }
+        }
     }
     results
 }
@@ -2559,6 +2683,83 @@ fn setup_webresource_response_received_handler(
 /// Opens a Roblox login WebView window.
 /// If username + password are provided, auto-fills the login form (User:Pass mode).
 /// It polls the cookies database every 500ms and automatically imports the cookie and closes
+/// Opens Roblox's moderation / reactivation page pre-authenticated with the saved account's cookie
+/// so the user can acknowledge a Warning or view ban details, then emits `moderation-window-closed`
+/// when closed so the UI re-checks the account automatically.
+#[tauri::command]
+async fn open_moderation_window(app: AppHandle, user_id: i64) -> Result<(), String> {
+    use tauri::{WebviewWindowBuilder, WebviewUrl};
+
+    let account = load_stored()
+        .into_iter()
+        .find(|a| a.user_id == user_id)
+        .ok_or_else(|| "Account not found".to_string())?;
+    let cookie = decrypt_cookie(&account.encrypted_cookie)?;
+    let label = format!("moderation_{}", user_id);
+
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let temp_dir = std::env::temp_dir().join(format!("reiya-mod-{}-{}", user_id, rand::random::<u32>()));
+    let blank_url: url::Url = "about:blank".parse().map_err(|e: url::ParseError| e.to_string())?;
+    let title = format!("Roblox — @{}", account.username);
+
+    let win = WebviewWindowBuilder::new(&app, label.clone(), WebviewUrl::External(blank_url))
+        .title(title)
+        .inner_size(640.0, 740.0)
+        .resizable(true)
+        .center()
+        .data_directory(temp_dir.clone())
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let cookie_for_wv = cookie.clone();
+    let _ = win.with_webview(move |wv| {
+        #[cfg(target_os = "windows")]
+        unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2;
+            use windows::core::{HSTRING, Interface};
+
+            if let Ok(core) = wv.controller().CoreWebView2() {
+                if let Ok(core2) = core.cast::<ICoreWebView2_2>() {
+                    if let Ok(mgr) = core2.CookieManager() {
+                        if let Ok(c) = mgr.CreateCookie(
+                            &HSTRING::from(".ROBLOSECURITY"),
+                            &HSTRING::from(cookie_for_wv.as_str()),
+                            &HSTRING::from(".roblox.com"),
+                            &HSTRING::from("/"),
+                        ) {
+                            let _ = c.SetIsHttpOnly(true);
+                            let _ = c.SetIsSecure(true);
+                            let _ = mgr.AddOrUpdateCookie(&c);
+                        }
+                    }
+                }
+                let _ = core.Navigate(&HSTRING::from("https://www.roblox.com/not-approved"));
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = (wv, cookie_for_wv);
+    });
+
+    let app_close = app.clone();
+    win.on_window_event(move |event| {
+        if let tauri::WindowEvent::Destroyed = event {
+            let _ = app_close.emit("moderation-window-closed", user_id);
+            let dir = temp_dir.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                let _ = fs::remove_dir_all(&dir);
+            });
+        }
+    });
+
+    Ok(())
+}
+
 /// when the user logs in.
 #[tauri::command]
 async fn open_login_window(
@@ -3240,6 +3441,173 @@ async fn search_roblox_games(keyword: String) -> Result<Vec<RobloxGameResultDto>
     }
 
     Ok(results)
+}
+
+#[derive(Serialize)]
+pub struct PlayerServerInfo {
+    user_id: i64,
+    username: String,
+    in_game: bool,
+    place_id: Option<i64>,
+    game_id: Option<String>,
+    last_location: String,
+}
+
+#[tauri::command]
+async fn resolve_player_server(username: String) -> Result<PlayerServerInfo, String> {
+    let trimmed = username.trim().trim_start_matches('@');
+    if trimmed.is_empty() {
+        return Err("Enter a Roblox username.".into());
+    }
+    let client = http();
+
+    // 1. Resolve username -> user ID
+    let lookup = client
+        .post("https://users.roblox.com/v1/usernames/users")
+        .json(&serde_json::json!({
+            "usernames": [trimmed],
+            "excludeBannedUsers": false
+        }))
+        .send()
+        .await
+        .map_err(|e| describe_reqwest_error(&e))?;
+    if !lookup.status().is_success() {
+        return Err(format!("Could not look up player (HTTP {}).", lookup.status().as_u16()));
+    }
+    let lookup_json: serde_json::Value = lookup.json().await.map_err(|e| e.to_string())?;
+    let user = lookup_json["data"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .ok_or_else(|| format!("Player '{}' was not found on Roblox.", trimmed))?;
+    let uid = user["id"].as_i64().ok_or_else(|| "Player ID missing from Roblox response.".to_string())?;
+    let canonical = user["name"].as_str().unwrap_or(trimmed).to_string();
+
+    // 2. Query live presence (authenticated with a saved cookie when available so friends/joins resolve)
+    let mut req = client
+        .post("https://presence.roblox.com/v1/presence/users")
+        .json(&serde_json::json!({ "userIds": [uid] }));
+    if let Some(cookie) = get_first_valid_cookie() {
+        req = req.header("Cookie", format!(".ROBLOSECURITY={}", cookie));
+    }
+    let pres_resp = req.send().await.map_err(|e| describe_reqwest_error(&e))?;
+    if !pres_resp.status().is_success() {
+        return Err(format!("Could not check player status (HTTP {}).", pres_resp.status().as_u16()));
+    }
+    let pres_json: serde_json::Value = pres_resp.json().await.map_err(|e| e.to_string())?;
+    let entry = pres_json["userPresences"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .ok_or_else(|| "No presence information returned for this player.".to_string())?;
+
+    let presence_type = entry["userPresenceType"].as_i64().unwrap_or(0);
+    let place_id = entry["placeId"].as_i64().filter(|&id| id > 0)
+        .or_else(|| entry["rootPlaceId"].as_i64().filter(|&id| id > 0));
+    let game_id = entry["gameId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let last_location = entry["lastLocation"].as_str().unwrap_or("").to_string();
+    let in_game = presence_type == 2 && place_id.is_some();
+
+    Ok(PlayerServerInfo {
+        user_id: uid,
+        username: canonical,
+        in_game,
+        place_id,
+        game_id,
+        last_location,
+    })
+}
+
+#[tauri::command]
+async fn find_lowest_server(place_id: i64, mode: Option<String>) -> Result<RobloxServerEntryDto, String> {
+    if place_id <= 0 {
+        return Err("Enter a valid Place ID first.".into());
+    }
+    let client = http();
+    let cookie = get_first_valid_cookie();
+
+    let mut target_place_id = place_id;
+    let resolver_url = format!("https://apis.roblox.com/universes/v1/places/{}/universe", place_id);
+    let resolved = match client.get(&resolver_url).send().await {
+        Ok(r) if r.status().is_success() => r
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|j| j["universeId"].as_i64())
+            .is_some_and(|u| u > 0),
+        _ => false,
+    };
+    if !resolved {
+        let details_url = format!("https://games.roblox.com/v1/games?universeIds={}", place_id);
+        if let Ok(resp) = client.get(&details_url).send().await {
+            if resp.status().is_success() {
+                if let Ok(j) = resp.json::<serde_json::Value>().await {
+                    if let Some(root_pid) = j["data"].as_array().and_then(|a| a.first()).and_then(|d| d["rootPlaceId"].as_i64()) {
+                        target_place_id = root_pid;
+                    }
+                }
+            }
+        }
+    }
+
+    let url = format!(
+        "https://games.roblox.com/v1/games/{}/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100",
+        target_place_id
+    );
+    let mut req = client.get(&url).header("Referer", "https://www.roblox.com/");
+    if let Some(c) = cookie {
+        req = req.header("Cookie", format!(".ROBLOSECURITY={}", c));
+    }
+    let resp = req.send().await.map_err(|e| describe_reqwest_error(&e))?;
+    if !resp.status().is_success() {
+        return Err(format!("Could not fetch public servers (HTTP {}).", resp.status().as_u16()));
+    }
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let mut candidates: Vec<(i32, i64, RobloxServerEntryDto)> = json["data"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|s| {
+            let job_id = s["id"].as_str()?.trim().to_string();
+            if job_id.is_empty() {
+                return None;
+            }
+            let playing = s["playing"].as_i64().unwrap_or(0) as i32;
+            let max_players = s["maxPlayers"].as_i64().unwrap_or(0) as i32;
+            if max_players > 0 && playing >= max_players {
+                return None;
+            }
+            let ping_num = s["ping"].as_i64().unwrap_or(999);
+            let ping = if s["ping"].is_i64() { format!("{} ms", ping_num) } else { "—".into() };
+            let fps = s["fps"].as_f64().map(|f| format!("{:.1}", f)).unwrap_or_else(|| "—".into());
+            Some((
+                playing,
+                ping_num,
+                RobloxServerEntryDto {
+                    job_id,
+                    playing: format!("{} / {}", playing, max_players),
+                    active_players: playing,
+                    max_players,
+                    ping,
+                    fps,
+                },
+            ))
+        })
+        .collect();
+
+    if candidates.is_empty() {
+        return Err("No open public servers found for this game.".into());
+    }
+
+    if mode.as_deref() == Some("ping") {
+        candidates.sort_by_key(|(playing, ping, _)| (*ping, *playing));
+    } else {
+        candidates.sort_by_key(|(playing, ping, _)| (*playing, *ping));
+    }
+    Ok(candidates.remove(0).2)
 }
 
 #[tauri::command]
@@ -4911,12 +5279,21 @@ async fn repair_installed_roblox_version(version_hash: Option<String>) -> Result
     Ok(RobloxRepairReport { version: hash, healthy: missing.is_empty(), actions, missing })
 }
 
+fn bootstrapper_http() -> reqwest::Client {
+    static CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+            .user_agent("RobloxBootstrapper")
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .expect("bootstrapper client")
+    });
+    CLIENT.clone()
+}
+
 #[tauri::command]
 async fn bootstrapper_check_update(channel: Option<String>) -> Result<BootstrapperStatus, String> {
-    let client = reqwest::Client::builder()
-        .user_agent("RobloxBootstrapper")
-        .timeout(std::time::Duration::from_secs(30))
-        .build().map_err(|e| e.to_string())?;
+    let client = bootstrapper_http();
     let ch = channel.as_deref().unwrap_or("LIVE").trim();
     let url = if ch.is_empty() || ch.eq_ignore_ascii_case("LIVE") {
         VERSION_API.to_string()
@@ -7092,6 +7469,61 @@ fn acquire_single_instance_mutex() -> *mut std::ffi::c_void {
 }
 
 // ── Entry point ───────────────────────────────────────────────────────────────
+#[derive(Deserialize, Clone)]
+pub struct TrayLaunchGroup {
+    id: String,
+    name: String,
+}
+
+fn build_tray_menu(app: &AppHandle, groups: &[TrayLaunchGroup]) -> Result<tauri::menu::Menu<tauri::Wry>, tauri::Error> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+
+    let accounts = load_stored();
+    let mut menu_builder = MenuBuilder::new(app)
+        .item(&MenuItemBuilder::with_id("show", "Show Reiya").build(app)?)
+        .item(&PredefinedMenuItem::separator(app)?);
+
+    if !groups.is_empty() {
+        let mut group_sub = SubmenuBuilder::new(app, "Launch Groups");
+        for g in groups.iter().take(12) {
+            let item = MenuItemBuilder::with_id(
+                format!("group_{}", g.id),
+                format!("▶  {}", g.name),
+            )
+            .build(app)?;
+            group_sub = group_sub.item(&item);
+        }
+        menu_builder = menu_builder.item(&group_sub.build()?);
+    }
+
+    for acc in accounts.iter().take(8) {
+        let label = format!("▶  {}", acc.username);
+        let item = MenuItemBuilder::with_id(
+            format!("launch_{}", acc.user_id),
+            label,
+        )
+        .build(app)?;
+        menu_builder = menu_builder.item(&item);
+    }
+
+    menu_builder
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&MenuItemBuilder::with_id("tray_sort_windows", "Sort Roblox Windows").build(app)?)
+        .item(&MenuItemBuilder::with_id("tray_close_all", "Close All Roblox").build(app)?)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&MenuItemBuilder::with_id("quit", "Quit Reiya").build(app)?)
+        .build()
+}
+
+#[tauri::command]
+fn sync_tray_launch_groups(app: AppHandle, groups: Vec<TrayLaunchGroup>) -> Result<(), String> {
+    if let Some(tray) = app.tray_by_id("main_tray") {
+        let menu = build_tray_menu(&app, &groups).map_err(|e| e.to_string())?;
+        tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 // Logs panics (message + location + backtrace) to a file before the process goes down,
 // so a crash that would otherwise only show up as a generic Windows fail-fast event
@@ -7292,7 +7724,7 @@ async fn generate_accounts(
                         Err("Empty or invalid cookie".into())
                     } else {
                         match fetch_user_info(&clean).await {
-                            Ok((user, rotated)) => store_validated_account(user, rotated.unwrap_or(clean), true, &mut entitlement).await,
+                            Ok((user, rotated)) => store_validated_account(user, rotated.unwrap_or(clean), true, None, &mut entitlement).await,
                             Err(err) => Err(err),
                         }
                     };
@@ -7404,31 +7836,12 @@ pub fn run() {
 
             // ── System tray ───────────────────────────────────────────────
             {
-                use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
                 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
                 use tauri::Manager;
 
-                let accounts = load_stored();
-                let mut menu_builder = MenuBuilder::new(app)
-                    .item(&MenuItemBuilder::with_id("show", "Show Reiya").build(app)?)
-                    .item(&PredefinedMenuItem::separator(app)?);
+                let menu = build_tray_menu(app.handle(), &[])?;
 
-                for acc in accounts.iter().take(8) {
-                    let label = format!("▶  {}", acc.username);
-                    let item = MenuItemBuilder::with_id(
-                        format!("launch_{}", acc.user_id),
-                        label,
-                    ).build(app)?;
-                    menu_builder = menu_builder.item(&item);
-                }
-
-                let menu = menu_builder
-                    .item(&PredefinedMenuItem::separator(app)?)
-                    .item(&MenuItemBuilder::with_id("quit", "Quit Reiya").build(app)?)
-                    .build()?;
-
-                let app_handle_tray = app.handle().clone();
-                TrayIconBuilder::new()
+                TrayIconBuilder::with_id("main_tray")
                     .icon(app.default_window_icon().unwrap().clone())
                     .menu(&menu)
                     .show_menu_on_left_click(false)
@@ -7439,13 +7852,21 @@ pub fn run() {
                             show_main_window(app);
                         } else if id == "quit" {
                             app.exit(0);
+                        } else if id == "tray_sort_windows" {
+                            rbx_sort_now();
+                        } else if id == "tray_close_all" {
+                            let app_kill = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let _ = sessions::kill_all_sessions(app_kill).await;
+                            });
+                        } else if let Some(group_id) = id.strip_prefix("group_") {
+                            let _ = app.emit("tray-launch-group", group_id.to_string());
                         } else if let Some(uid_str) = id.strip_prefix("launch_") {
                             if let Ok(uid) = uid_str.parse::<i64>() {
                                 let _ = app.emit("tray-account-selected", uid);
                                 show_main_window(app);
                             }
                         }
-                        let _ = app_handle_tray;
                     })
                     .on_tray_icon_event(|tray, event| {
                         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
@@ -7571,6 +7992,7 @@ pub fn run() {
             premium::premium_backups, premium::premium_restore, premium::premium_restore_preferences, premium::premium_restart, premium::premium_deactivate,
             performance::get_performance, performance::save_performance, performance::performance_status,
             performance::performance_pc, performance::performance_window, performance::performance_previews,
+            performance::performance_trim_now, performance::performance_mute_alts,
             rbx_sort_now, rbx_sorted,
             get_accounts,
             add_account,
@@ -7589,12 +8011,16 @@ pub fn run() {
             get_event_log,
             get_session_history,
             open_login_window,
+            open_moderation_window,
+            sync_tray_launch_groups,
             set_display_name,
             change_password,
             sign_out_all_sessions,
             send_friend_request,
             block_user,
             search_roblox_games,
+            resolve_player_server,
+            find_lowest_server,
             fetch_active_servers,
             fetch_place_details,
             get_multi_instance,
@@ -7636,6 +8062,7 @@ pub fn run() {
             updater::check_for_update,
             updater::start_update,
             updater::download_update,
+            updater::cancel_update_download,
             updater::get_pending_update,
             updater::install_pending_update,
             updater::get_app_version,

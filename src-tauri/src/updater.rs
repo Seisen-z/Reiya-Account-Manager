@@ -217,6 +217,14 @@ pub fn start_update(url: String, version: String) -> Result<(), String> {
 
 /// Only one download at a time.
 static UPDATE_DOWNLOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set by `cancel_update_download` to abort an active in-app download cleanly.
+static UPDATE_CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ask the active update download (if any) to stop and clean up partial files.
+#[tauri::command]
+pub fn cancel_update_download() {
+    UPDATE_CANCELLED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct PendingUpdate {
@@ -286,8 +294,14 @@ pub async fn download_update(app: tauri::AppHandle, url: String, version: String
     if UPDATE_DOWNLOADING.swap(true, Ordering::SeqCst) {
         return Err("An update is already downloading.".to_string());
     }
+    UPDATE_CANCELLED.store(false, Ordering::SeqCst);
     struct Busy;
-    impl Drop for Busy { fn drop(&mut self) { UPDATE_DOWNLOADING.store(false, Ordering::SeqCst); } }
+    impl Drop for Busy {
+        fn drop(&mut self) {
+            UPDATE_DOWNLOADING.store(false, Ordering::SeqCst);
+            UPDATE_CANCELLED.store(false, Ordering::SeqCst);
+        }
+    }
     let _busy = Busy;
 
     let sig_url = validate_update_url(&format!("{}.sig", installer_url.as_str()), ".sig")?;
@@ -295,6 +309,9 @@ pub async fn download_update(app: tauri::AppHandle, url: String, version: String
 
     // Fetch the signature first so an unsigned release is rejected before any download.
     let sig_resp = client.get(sig_url).send().await.map_err(|e| e.to_string())?;
+    if UPDATE_CANCELLED.load(Ordering::SeqCst) {
+        return Err("CANCELLED".to_string());
+    }
     if !sig_resp.status().is_success() {
         return Err("This release is not signed, so it was not downloaded.".to_string());
     }
@@ -310,6 +327,11 @@ pub async fn download_update(app: tauri::AppHandle, url: String, version: String
     let installer_path = work_dir.join(format!("ReiyaAccountManager-{version}-setup.exe"));
     let cleanup = |dir: &Path| { let _ = fs::remove_dir_all(dir); };
 
+    if UPDATE_CANCELLED.load(Ordering::SeqCst) {
+        cleanup(&work_dir);
+        return Err("CANCELLED".to_string());
+    }
+
     let resp = client.get(installer_url).send().await.map_err(|e| { cleanup(&work_dir); e.to_string() })?;
     if !resp.status().is_success() {
         cleanup(&work_dir);
@@ -320,12 +342,21 @@ pub async fn download_update(app: tauri::AppHandle, url: String, version: String
         cleanup(&work_dir);
         return Err("Update file is unexpectedly large.".to_string());
     }
+    app.emit("update-progress", serde_json::json!({
+        "downloaded": 0u64, "total": total, "percent": 0u32, "phase": "downloading",
+    })).ok();
     let mut downloaded: u64 = 0;
-    let mut last_percent = u32::MAX;
+    let mut last_percent = 0u32;
+    let mut last_emit = std::time::Instant::now();
     let mut hasher = Sha256::new();
     let mut stream = resp.bytes_stream();
     let mut file = tokio::fs::File::create(&installer_path).await.map_err(|e| { cleanup(&work_dir); e.to_string() })?;
     while let Some(chunk) = stream.next().await {
+        if UPDATE_CANCELLED.load(Ordering::SeqCst) {
+            drop(file);
+            cleanup(&work_dir);
+            return Err("CANCELLED".to_string());
+        }
         let chunk = chunk.map_err(|e| { cleanup(&work_dir); e.to_string() })?;
         downloaded += chunk.len() as u64;
         if downloaded > MAX_UPDATE_BYTES {
@@ -336,8 +367,9 @@ pub async fn download_update(app: tauri::AppHandle, url: String, version: String
         hasher.update(&chunk);
         file.write_all(&chunk).await.map_err(|e| { cleanup(&work_dir); e.to_string() })?;
         let percent = (downloaded * 100).checked_div(total).unwrap_or(0).min(99) as u32;
-        if percent != last_percent {
+        if percent != last_percent || last_emit.elapsed() >= std::time::Duration::from_millis(200) {
             last_percent = percent;
+            last_emit = std::time::Instant::now();
             app.emit("update-progress", serde_json::json!({
                 "downloaded": downloaded, "total": total, "percent": percent, "phase": "downloading",
             })).ok();
@@ -345,6 +377,15 @@ pub async fn download_update(app: tauri::AppHandle, url: String, version: String
     }
     file.flush().await.map_err(|e| { cleanup(&work_dir); e.to_string() })?;
     drop(file);
+
+    if UPDATE_CANCELLED.load(Ordering::SeqCst) {
+        cleanup(&work_dir);
+        return Err("CANCELLED".to_string());
+    }
+
+    app.emit("update-progress", serde_json::json!({
+        "downloaded": downloaded, "total": total, "percent": 100u32, "phase": "verifying",
+    })).ok();
 
     let digest = hasher.finalize();
     if let Err(e) = verify_update_signature(&digest, &sig_text) {

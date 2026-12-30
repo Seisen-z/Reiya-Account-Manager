@@ -1,6 +1,8 @@
 import { FC, useEffect, useRef, useState } from "react";
-import { LuBookmarkPlus } from "react-icons/lu";
+import { invoke } from "@tauri-apps/api/core";
+import { LuBookmarkPlus, LuRadar, LuUserSearch } from "react-icons/lu";
 import { useLanguage } from "../context/LanguageContext";
+import { useToast } from "./Toast";
 import {
   GamepadIcon,
   AlertTriangleIcon,
@@ -68,8 +70,65 @@ export const LaunchBar: FC<{
   launchIssue, onClearIssue, onSaveGroup, multiSelected, onLaunchMultiple, launching, bulkLaunching, onLaunchApp, onLaunch,
 }) => {
   const { t } = useLanguage();
+  const toast = useToast();
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [followUser, setFollowUser] = useState("");
+  const [findingPlayer, setFindingPlayer] = useState(false);
+  const [findingServer, setFindingServer] = useState(false);
   const optionsRef = useRef<HTMLDivElement>(null);
+
+  const handleFindPlayer = async () => {
+    const name = followUser.trim();
+    if (!name || findingPlayer) return;
+    setFindingPlayer(true);
+    try {
+      const info = await invoke<{
+        user_id: number; username: string; in_game: boolean;
+        place_id: number | null; game_id: string | null; last_location: string;
+      }>("resolve_player_server", { username: name });
+      if (!info.in_game || !info.place_id) {
+        toast.warning(t("join_player_offline").replace("{u}", info.username));
+        return;
+      }
+      setLaunchPlaceId(String(info.place_id));
+      localStorage.setItem("reiya_last_place_id", String(info.place_id));
+      setJobId(info.game_id || "");
+      setAccessCode("");
+      onClearIssue();
+      toast.success(
+        info.game_id
+          ? t("join_player_found").replace("{u}", info.username).replace("{g}", info.last_location || `Place ${info.place_id}`)
+          : t("join_player_no_job").replace("{u}", info.username).replace("{g}", info.last_location || `Place ${info.place_id}`)
+      );
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setFindingPlayer(false);
+    }
+  };
+
+  const handleLowestServer = async () => {
+    const pid = Number(launchPlaceId.trim());
+    if (!pid || findingServer) {
+      toast.warning(t("lowest_server_need_place"));
+      return;
+    }
+    setFindingServer(true);
+    try {
+      const srv = await invoke<{ job_id: string; playing: string; ping: string }>("find_lowest_server", {
+        placeId: pid,
+        mode: "lowest",
+      });
+      setJobId(srv.job_id);
+      setAccessCode("");
+      onClearIssue();
+      toast.success(t("lowest_server_found").replace("{p}", srv.playing).replace("{ms}", srv.ping));
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setFindingServer(false);
+    }
+  };
 
   useEffect(() => {
     if (!optionsOpen) return;
@@ -291,10 +350,45 @@ export const LaunchBar: FC<{
                   </div>
                 </div>
 
+                <div>
+                  <div style={labelStyle}>{t("join_player_label")}</div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      value={followUser}
+                      onChange={e => setFollowUser(e.target.value)}
+                      onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void handleFindPlayer(); } }}
+                      placeholder={t("join_player_placeholder")}
+                      className="field glass-input"
+                      style={inputStyle}
+                    />
+                    <button
+                      onClick={() => void handleFindPlayer()}
+                      disabled={findingPlayer || !followUser.trim()}
+                      className="btn btn-ghost"
+                      style={{ flexShrink: 0, height: 32, padding: "0 10px", borderRadius: 8, fontSize: 11, fontWeight: 700, display: "flex", alignItems: "center", gap: 5 }}
+                    >
+                      {findingPlayer ? <LoaderIcon size={12} style={{ animation: "spin 1s linear infinite" }} /> : <LuUserSearch size={13} />}
+                      {t("join_player_btn")}
+                    </button>
+                  </div>
+                </div>
+
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                   <div>
                     <div style={labelStyle}>{t("job_id")}</div>
-                    <input value={jobId} onChange={e => setJobId(e.target.value)} placeholder={t("job_id_hint")} className="field glass-input" style={inputStyle} />
+                    <div style={{ display: "flex", gap: 5 }}>
+                      <input value={jobId} onChange={e => setJobId(e.target.value)} placeholder={t("job_id_hint")} className="field glass-input" style={inputStyle} />
+                      <Tooltip content={t("lowest_server_tip")} position="top">
+                        <button
+                          onClick={() => void handleLowestServer()}
+                          disabled={findingServer || !/^\d+$/.test(placeId)}
+                          aria-label={t("lowest_server_tip")}
+                          style={{ flexShrink: 0, width: 32, height: 32, borderRadius: 8, border: "1px solid var(--g06)", background: "var(--g03)", color: "var(--t2)", cursor: findingServer || !/^\d+$/.test(placeId) ? "not-allowed" : "pointer", opacity: findingServer || !/^\d+$/.test(placeId) ? 0.45 : 1, display: "flex", alignItems: "center", justifyContent: "center" }}
+                        >
+                          {findingServer ? <LoaderIcon size={12} style={{ animation: "spin 1s linear infinite" }} /> : <LuRadar size={13} />}
+                        </button>
+                      </Tooltip>
+                    </div>
                   </div>
                   <div>
                     <div style={labelStyle}>{t("access_code")}</div>

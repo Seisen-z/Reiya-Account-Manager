@@ -4,6 +4,7 @@ import { openLoginWindow, useRelogin } from "../lib/relogin";
 import { useRemoveAccounts } from "../lib/useRemoveAccounts";
 import { explainLaunchError } from "../lib/launchErrors";
 import { useLanguage } from "../context/LanguageContext";
+import { useSessions } from "../context/SessionsContext";
 import { useToast } from "../components/Toast";
 import { useAccountLauncher, useObservedLaunchSessions, type LaunchFeedback } from "../lib/useAccountLauncher";
 import { useState, useEffect, useMemo, useCallback, useRef, type ReactNode, type DragEvent } from "react";
@@ -69,15 +70,6 @@ export interface Account {
   group?: string;
 }
 
-interface Session {
-  pid: number;
-  user_id: number | null;
-  username: string | null;
-  avatar_url: string | null;
-  game_name: string | null;
-  start_time: string | null;
-}
-
 type FilterTab = "all" | "favorites" | "valid" | "needs_login";
 type SortBy = "last_launched" | "name_asc" | "name_desc" | "status" | "added" | "custom";
 
@@ -130,7 +122,7 @@ export default function Accounts() {
   const [checkingIds, setCheckingIds] = useState<ReadonlySet<number>>(new Set());
   // Transient check errors (rate limit, network, HTTP 403, etc.) per account
   const [checkErrors, setCheckErrors] = useState<Record<number, string>>({});
-  const [sessions,    setSessions]    = useState<Session[]>([]);
+  const { sessions } = useSessions();
 
   // Quick place ID launch
   const [quickLaunchAccount, setQuickLaunchAccount] = useState<Account | null>(null);
@@ -393,28 +385,17 @@ export default function Accounts() {
 
   // Live session count for the "Active" stat pill — fetch on mount, poll, and refresh on status change
   useEffect(() => {
-    invoke<Session[]>("get_live_sessions").then(setSessions).catch(() => {});
-
     let active = true;
-    let unlistenSessions: (() => void) | null = null;
-    listen("session-status-changed", () => {
-      invoke<Session[]>("get_live_sessions").then(setSessions).catch(() => {});
+    let unlistenMod: (() => void) | null = null;
+    listen<number>("moderation-window-closed", ({ payload }) => {
+      if (active) void handleValidate(payload);
     }).then(fn => {
       if (!active) fn();
-      else unlistenSessions = fn;
+      else unlistenMod = fn;
     });
-
-    const interval = setInterval(() => {
-      if (document.hidden) return;
-      invoke<Session[]>("get_live_sessions").then(sess => {
-        setSessions(prev => JSON.stringify(prev) === JSON.stringify(sess) ? prev : sess);
-      }).catch(() => {});
-    }, 5000);
-
     return () => {
       active = false;
-      clearInterval(interval);
-      if (unlistenSessions) unlistenSessions();
+      if (unlistenMod) unlistenMod();
     };
   }, []);
 
@@ -807,8 +788,7 @@ export default function Accounts() {
     if (failed.length) toast.error(t("ui_failed_to_launch").replace("{1}", String(failed.map(acc => acc.username).join(", "))));
   };
 
-  const handleBulkValidate = async () => {
-    const targets = accounts.filter(a => selected.has(a.user_id));
+  const runValidateTargets = async (targets: Account[]) => {
     if (targets.length === 0) return;
     setBulkStatus(t("ui_checking_logins").replace("{1}", String(targets.length)));
     let ok = 0;
@@ -849,6 +829,25 @@ export default function Accounts() {
       toast.success(summary);
     }
     setTimeout(() => setBulkStatus(""), 6000);
+  };
+
+  const handleBulkValidate = async () => {
+    const targets = accounts.filter(a => selected.has(a.user_id));
+    await runValidateTargets(targets);
+  };
+
+  const handleExportSelected = async () => {
+    const targets = accounts.filter(a => selected.has(a.user_id));
+    if (targets.length === 0) return;
+    const text = targets
+      .map(a => [a.username, a.user_id, a.cookie_status, a.group || "-", a.notes || ""].filter(Boolean).join("\t"))
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(t("accp_export_selected_ok").replace("{n}", String(targets.length)));
+    } catch (e) {
+      toast.error(String(e));
+    }
   };
 
   const deletingAccounts = useRef(false);
@@ -934,7 +933,7 @@ export default function Accounts() {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: "var(--bg)" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100%", background: "transparent" }}>
 
       {/* ── HEADER ── */}
       <div style={{
@@ -1011,6 +1010,39 @@ export default function Accounts() {
             )}
           </div>
         )}
+        {(() => {
+          const failedAccs = accounts.filter(a => !!checkErrors[a.user_id]);
+          const bannedAccs = accounts.filter(a => a.cookie_status === "Banned");
+          const problemAccs = accounts.filter(a => a.cookie_status !== "Valid" || !!checkErrors[a.user_id]);
+          if (problemAccs.length === 0) return null;
+          const chipStyle: React.CSSProperties = {
+            height: 24, padding: "0 9px", borderRadius: 99, fontSize: 10.5, fontWeight: 700,
+            border: "1px solid var(--g08)", background: "var(--g03)", color: "var(--t2)",
+            cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 5,
+          };
+          return (
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 10 }}>
+              <button style={{ ...chipStyle, color: "var(--accent)", borderColor: "color-mix(in srgb, var(--accent) 35%, transparent)" }} onClick={() => void runValidateTargets(problemAccs)}>
+                <RefreshIcon size={10} /> {t("accp_recheck_problems").replace("{n}", String(problemAccs.length))}
+              </button>
+              {expired.length > 0 && (
+                <button style={chipStyle} onClick={() => setSelected(new Set(expired.map(a => a.user_id)))}>
+                  {t("accp_select_expired").replace("{n}", String(expired.length))}
+                </button>
+              )}
+              {bannedAccs.length > 0 && (
+                <button style={chipStyle} onClick={() => setSelected(new Set(bannedAccs.map(a => a.user_id)))}>
+                  {t("accp_select_banned").replace("{n}", String(bannedAccs.length))}
+                </button>
+              )}
+              {failedAccs.length > 0 && (
+                <button style={chipStyle} onClick={() => setSelected(new Set(failedAccs.map(a => a.user_id)))}>
+                  {t("accp_select_failed").replace("{n}", String(failedAccs.length))}
+                </button>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       <BulkActionBar
@@ -1022,6 +1054,7 @@ export default function Accounts() {
         onValidateAll={handleBulkValidate}
         onMoveToGroup={() => { setGroupInput(""); setMoveGroupModal(true); }}
         onApplyLaunchPreset={() => { setBulkPresetError(""); setBulkPresetModal(true); }}
+        onExportSelected={() => void handleExportSelected()}
         onSelectAll={selectAll}
         onDeleteAll={handleBulkDelete}
         onClearSelection={clearSelection}
@@ -1373,7 +1406,16 @@ export function AccountDetailModal({
                 {checkError || account.status_reason}
               </div>
             )}
-            <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
+            <div style={{ display: "flex", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
+              {account.cookie_status === "Banned" && (
+                <button
+                  onClick={() => void invoke("open_moderation_window", { userId: account.user_id }).catch(() => {})}
+                  className="btn"
+                  style={{ flex: 1, background: "rgba(248,113,113,0.15)", color: "var(--red)", fontSize: 10, padding: "4px 8px" }}
+                >
+                  {t("fix_moderation_menu")}
+                </button>
+              )}
               {!isValid && (
                 <button onClick={onRelogin} className="btn" style={{ flex: 1, background: "rgba(248,113,113,0.15)", color: "var(--red)", fontSize: 10, padding: "4px 8px" }}>
                   {t("accp_relogin")}

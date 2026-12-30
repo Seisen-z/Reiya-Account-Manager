@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import type { PresetId } from "./performance";
 
 /** A saved set of accounts with the game and private server they join together. */
 export interface LaunchGroup {
@@ -9,6 +10,12 @@ export interface LaunchGroup {
   placeId: string;
   gameName: string;
   accessCode: string;
+  /** Optional Performance preset applied automatically before launching this group. */
+  perfPreset?: PresetId | "";
+  /** Optional AFK auto-restart interval in hours (0 or undefined = disabled). */
+  autoRestartHours?: number;
+  /** Optional daily local time ("HH:MM", 24h) to auto-launch this group. */
+  scheduledTime?: string;
 }
 
 const KEY = "reiya_launch_groups";

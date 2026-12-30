@@ -1,12 +1,14 @@
 import { AccountLimitLink, isFreeAccountLimit } from "../components/AccountLimitLink";
 import { useAccountLauncher, useObservedLaunchSessions } from "../lib/useAccountLauncher";
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { CATALOG, placeIdForCatalogUniverse } from "../data/catalog";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useLanguage } from "../context/LanguageContext";
+import { useSessions } from "../context/SessionsContext";
+import { PRESETS, type Perf } from "../lib/performance";
 import {
   GamepadIcon,
   LockIcon,
@@ -17,16 +19,16 @@ import {
 import { AccountSidebar } from "../components/AccountSidebar";
 import NowPlaying from "../components/NowPlaying";
 import { LaunchAgain, useLaunchHistory, type LaunchRecord } from "../components/LaunchAgain";
-import { SingleCookieImportModal } from "../components/SingleCookieImportModal";
-import { BulkCookieImportModal } from "../components/BulkCookieImportModal";
-import { ComboImportModal } from "../components/ComboImportModal";
-import { PlayStatsModal } from "../components/PlayStatsModal";
-import { PrivateServerSetupModal } from "../components/PrivateServerSetupModal";
-import { RemoveGameConfirmModal } from "../components/RemoveGameConfirmModal";
-import { SetAccountGroupModal } from "../components/SetAccountGroupModal";
-import { AccountConfigSidebarModal } from "../components/AccountConfigSidebarModal";
-import { AccountDetailsDumpModal } from "../components/AccountDetailsDumpModal";
-import { SavePasswordPromptModal } from "../components/SavePasswordPromptModal";
+const SingleCookieImportModal = lazy(() => import("../components/SingleCookieImportModal").then(m => ({ default: m.SingleCookieImportModal })));
+const BulkCookieImportModal = lazy(() => import("../components/BulkCookieImportModal").then(m => ({ default: m.BulkCookieImportModal })));
+const ComboImportModal = lazy(() => import("../components/ComboImportModal").then(m => ({ default: m.ComboImportModal })));
+const PlayStatsModal = lazy(() => import("../components/PlayStatsModal").then(m => ({ default: m.PlayStatsModal })));
+const PrivateServerSetupModal = lazy(() => import("../components/PrivateServerSetupModal").then(m => ({ default: m.PrivateServerSetupModal })));
+const RemoveGameConfirmModal = lazy(() => import("../components/RemoveGameConfirmModal").then(m => ({ default: m.RemoveGameConfirmModal })));
+const SetAccountGroupModal = lazy(() => import("../components/SetAccountGroupModal").then(m => ({ default: m.SetAccountGroupModal })));
+const AccountConfigSidebarModal = lazy(() => import("../components/AccountConfigSidebarModal").then(m => ({ default: m.AccountConfigSidebarModal })));
+const AccountDetailsDumpModal = lazy(() => import("../components/AccountDetailsDumpModal").then(m => ({ default: m.AccountDetailsDumpModal })));
+const SavePasswordPromptModal = lazy(() => import("../components/SavePasswordPromptModal").then(m => ({ default: m.SavePasswordPromptModal })));
 import { HomeHeaderBar } from "../components/HomeHeaderBar";
 import { LaunchBar } from "../components/LaunchBar";
 import { LaunchGroupDialog, LaunchGroups } from "../components/LaunchGroups";
@@ -154,7 +156,7 @@ export default function Home() {
   const { t } = useLanguage();
   const confirmDialog = useConfirm();
   const [accounts,       setAccounts]     = useState<Account[]>(() => homeCache.accounts);
-  const [sessions,       setSessions]       = useState<Session[]>(() => homeCache.sessions);
+  const { sessions, refreshSessions } = useSessions();
   const [, setEvents] = useState<EventEntry[]>(() => homeCache.events);
   const [sessionHistory, setSessionHistory] = useState<SessionRecord[]>(() => homeCache.sessionHistory);
   const [recentGames,    setRecentGames]    = useState<RecentGame[]>(() => homeCache.recentGames);
@@ -391,23 +393,20 @@ export default function Home() {
   /* â"€â"€ Load on mount, poll sessions â"€â"€ */
   useEffect(() => {
     async function load() {
-      const [accs, sess, evts, hist, recents, settingsData] = await Promise.all([
+      const [accs, evts, hist, recents, settingsData] = await Promise.all([
         invoke<Account[]>("get_accounts").catch(() => [] as Account[]),
-        invoke<Session[]>("get_live_sessions").catch(() => [] as Session[]),
         invoke<EventEntry[]>("get_event_log").catch(() => [] as EventEntry[]),
         invoke<SessionRecord[]>("get_session_history").catch(() => [] as SessionRecord[]),
         invoke<RecentGame[]>("get_recent_games").catch(() => [] as RecentGame[]),
         invoke<any>("get_settings").catch(() => ({})),
       ]);
       setAccounts(accs);
-      setSessions(sess);
       setEvents(evts);
       setSessionHistory(hist);
       setRecentGames(recents);
 
       // Store in memory cache for instant page returns
       homeCache.accounts = accs;
-      homeCache.sessions = sess;
       homeCache.events = evts;
       homeCache.sessionHistory = hist;
       homeCache.recentGames = recents;
@@ -444,12 +443,10 @@ export default function Home() {
     const setupListener = async () => {
       const u1 = await listen("session-status-changed", () => {
         Promise.all([
-          invoke<Session[]>("get_live_sessions").catch(() => []),
           invoke<EventEntry[]>("get_event_log").catch(() => []),
           invoke<SessionRecord[]>("get_session_history").catch(() => []),
           invoke<RecentGame[]>("get_recent_games").catch(() => []),
-        ]).then(([sess, evts, hist, recents]) => {
-          setSessions(sess);
+        ]).then(([evts, hist, recents]) => {
           setEvents(evts);
           setSessionHistory(hist);
           setRecentGames(recents);
@@ -465,13 +462,6 @@ export default function Home() {
       unlistenAccounts = u2;
     };
     setupListener();
-
-    const interval = setInterval(() => {
-      if (document.hidden) return;
-      invoke<Session[]>("get_live_sessions").then(sess => {
-        setSessions(prev => JSON.stringify(prev) === JSON.stringify(sess) ? prev : sess);
-      }).catch(() => {});
-    }, 5000);
 
     // Keyboard shortcuts
     const handleKey = (e: KeyboardEvent) => {
@@ -508,7 +498,6 @@ export default function Home() {
 
     return () => {
       active = false;
-      clearInterval(interval);
       if (unlisten) unlisten();
       if (unlistenAccounts) unlistenAccounts();
       document.removeEventListener("keydown", handleKey);
@@ -1136,13 +1125,12 @@ export default function Home() {
   // After a launch, give Roblox a few seconds to start, then reload sessions, events, history and recent games.
   const refreshActivitySoon = () => {
     setTimeout(async () => {
-      const [sess, evts, hist, recents] = await Promise.all([
-        invoke<Session[]>("get_live_sessions").catch(() => [] as Session[]),
+      const [, evts, hist, recents] = await Promise.all([
+        refreshSessions(),
         invoke<EventEntry[]>("get_event_log").catch(() => [] as EventEntry[]),
         invoke<SessionRecord[]>("get_session_history").catch(() => [] as SessionRecord[]),
         invoke<RecentGame[]>("get_recent_games").catch(() => [] as RecentGame[]),
       ]);
-      setSessions(sess);
       setEvents(evts);
       setSessionHistory(hist);
       setRecentGames(recents);
@@ -1250,6 +1238,79 @@ export default function Home() {
       : { placeId: null, gameName: "Roblox App", appMode: true });
   };
 
+  // Sync Launch Groups to the system tray menu & listen for tray launches / moderation window closures
+  useEffect(() => {
+    invoke("sync_tray_launch_groups", {
+      groups: launchGroups.map(g => ({ id: g.id, name: g.name })),
+    }).catch(() => {});
+  }, [launchGroups]);
+
+  useEffect(() => {
+    let active = true;
+    let unlistenGroup: (() => void) | null = null;
+    let unlistenMod: (() => void) | null = null;
+    listen<string>("tray-launch-group", ({ payload }) => {
+      setPendingGroup(payload);
+    }).then(fn => {
+      if (!active) fn();
+      else unlistenGroup = fn;
+    });
+    listen<number>("moderation-window-closed", ({ payload }) => {
+      void handleCheckCookie(payload);
+    }).then(fn => {
+      if (!active) fn();
+      else unlistenMod = fn;
+    });
+    return () => {
+      active = false;
+      if (unlistenGroup) unlistenGroup();
+      if (unlistenMod) unlistenMod();
+    };
+  }, []);
+
+  // Active AFK auto-restart schedules (groupId -> next restart epoch ms)
+  const afkScheduleRef = useRef<Map<string, number>>(new Map());
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
+  const launchGroupsRef = useRef(launchGroups);
+  launchGroupsRef.current = launchGroups;
+
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      const now = Date.now();
+      for (const [groupId, dueAt] of [...afkScheduleRef.current.entries()]) {
+        if (now < dueAt) continue;
+        const group = launchGroupsRef.current.find(g => g.id === groupId);
+        if (!group || !group.autoRestartHours || group.autoRestartHours <= 0) {
+          afkScheduleRef.current.delete(groupId);
+          continue;
+        }
+        const activeMembers = sessionsRef.current.filter(
+          s => s.user_id !== null && group.userIds.includes(s.user_id),
+        );
+        if (activeMembers.length === 0) {
+          afkScheduleRef.current.delete(groupId);
+          continue;
+        }
+        afkScheduleRef.current.set(groupId, now + group.autoRestartHours * 3_600_000);
+        toast.info(t("group_afk_restarting").replace("{name}", group.name));
+        for (const sess of activeMembers) {
+          await invoke("kill_session", { pid: sess.pid }).catch(() => {});
+        }
+        await new Promise(r => setTimeout(r, 2000));
+        const targets = accountsRef.current.filter(a => activeMembers.some(s => s.user_id === a.user_id));
+        if (targets.length > 0) {
+          await launchAll(targets, group.placeId
+            ? { placeId: group.placeId, accessCode: group.accessCode, gameName: group.gameName }
+            : { placeId: null, gameName: "Roblox App", appMode: true });
+        }
+      }
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
   // Launch groups: accounts that are already playing are left alone.
   const handleLaunchGroup = async (group: LaunchGroup) => {
     if (bulkLaunching) return;
@@ -1260,12 +1321,53 @@ export default function Home() {
       return;
     }
     setBulkLaunching(true);
+    if (group.perfPreset) {
+      const preset = PRESETS.find(p => p.id === group.perfPreset);
+      if (preset) {
+        try {
+          const currentPerf = await invoke<Perf>("get_performance");
+          await invoke("save_performance", { settings: { ...currentPerf, ...preset.values } });
+        } catch { /* keep existing performance settings if unavailable */ }
+      }
+    }
     if (group.placeId) showInBar(group.placeId, group.accessCode);
     await launchAll(targets, group.placeId
       ? { placeId: group.placeId, accessCode: group.accessCode, gameName: group.gameName }
       : { placeId: null, gameName: "Roblox App", appMode: true });
+    if (group.autoRestartHours && group.autoRestartHours > 0) {
+      afkScheduleRef.current.set(group.id, Date.now() + group.autoRestartHours * 3_600_000);
+    }
     setBulkLaunching(false);
   };
+
+  const handleLaunchGroupRef = useRef(handleLaunchGroup);
+  handleLaunchGroupRef.current = handleLaunchGroup;
+
+  // Daily scheduled launch checker for Launch Groups (runs every 20s, fires at most once per day per group).
+  useEffect(() => {
+    const SCHED_KEY = "reiya_sched_fired";
+    const checkSchedules = () => {
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      let fired: Record<string, string> = {};
+      try { fired = JSON.parse(localStorage.getItem(SCHED_KEY) || "{}"); } catch { fired = {}; }
+      let changed = false;
+      for (const group of launchGroupsRef.current) {
+        if (!group.scheduledTime || group.scheduledTime !== hhmm) continue;
+        if (fired[group.id] === today) continue;
+        fired[group.id] = today;
+        changed = true;
+        toast.info(t("group_schedule_firing").replace("{name}", group.name));
+        void handleLaunchGroupRef.current(group);
+      }
+      if (changed) {
+        try { localStorage.setItem(SCHED_KEY, JSON.stringify(fired)); } catch { /* ignore */ }
+      }
+    };
+    const id = setInterval(checkSchedules, 20_000);
+    return () => clearInterval(id);
+  }, []);
 
   // Picked in the quick search, maybe before the accounts were loaded.
   const [pendingGroup, setPendingGroup] = useState<string | null>(null);
@@ -1324,46 +1426,58 @@ export default function Home() {
 
 
   return (
-  <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", background: "var(--bg)" }} onClick={() => { setAddMenu(false); setAccountMenu(null); }}>
+  <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", background: "transparent" }} onClick={() => { setAddMenu(false); setAccountMenu(null); }}>
 
     {/* ── Single Cookie Modal ── */}
-    <SingleCookieImportModal
-      open={showSingle}
-      addCookie={addCookie}
-      setAddCookie={setAddCookie}
-      addError={addError}
-      adding={adding}
-      onClose={() => { setShowSingle(false); setAddError(""); }}
-      onSubmit={handleAddSingle}
-    />
+    {showSingle && (
+      <Suspense fallback={null}>
+        <SingleCookieImportModal
+          open={showSingle}
+          addCookie={addCookie}
+          setAddCookie={setAddCookie}
+          addError={addError}
+          adding={adding}
+          onClose={() => { setShowSingle(false); setAddError(""); }}
+          onSubmit={handleAddSingle}
+        />
+      </Suspense>
+    )}
 
     {/* ── Bulk Import Modal ── */}
-    <BulkCookieImportModal
-      open={showBulk}
-      bulkText={bulkText}
-      setBulkText={setBulkText}
-      bulkResults={bulkResults}
-      bulkAdding={bulkAdding}
-      onClose={() => { if (!bulkAdding) { setShowBulk(false); setBulkText(""); setBulkResults([]); } }}
-      onSubmit={handleBulkImport}
-    />
+    {showBulk && (
+      <Suspense fallback={null}>
+        <BulkCookieImportModal
+          open={showBulk}
+          bulkText={bulkText}
+          setBulkText={setBulkText}
+          bulkResults={bulkResults}
+          bulkAdding={bulkAdding}
+          onClose={() => { if (!bulkAdding) { setShowBulk(false); setBulkText(""); setBulkResults([]); } }}
+          onSubmit={handleBulkImport}
+        />
+      </Suspense>
+    )}
 
     {/* ── User:Pass Modal ── */}
-    <ComboImportModal
-      open={showUserPass}
-      comboText={comboText}
-      setComboText={setComboText}
-      loginError={loginError}
-      loginLoading={loginLoading}
-      onClose={() => { if (!loginLoading) setShowUserPass(false); }}
-      onSubmit={() => handleComboImport(comboText)}
-    />
+    {showUserPass && (
+      <Suspense fallback={null}>
+        <ComboImportModal
+          open={showUserPass}
+          comboText={comboText}
+          setComboText={setComboText}
+          loginError={loginError}
+          loginLoading={loginLoading}
+          onClose={() => { if (!loginLoading) setShowUserPass(false); }}
+          onSubmit={() => handleComboImport(comboText)}
+        />
+      </Suspense>
+    )}
 
     {/* ── BODY: accounts (left) + main tabs (right) ── */}
     <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
 
     {/* LEFT: Accounts panel */}
-    <div style={{ width: 270, paddingLeft: 8, display: "flex", flexDirection: "column", overflow: "hidden", flexShrink: 0 }}>
+    <div data-tour="sidebar" style={{ width: 270, paddingLeft: 8, display: "flex", flexDirection: "column", overflow: "hidden", flexShrink: 0 }}>
       <AccountSidebar
         accounts={accounts}
         loading={initialLoading}
@@ -1415,10 +1529,11 @@ export default function Home() {
     </div>
 
     {/* MAIN: what is running, then your games */}
-    <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
+    <div data-tour="home-main" style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
 
       <HomeHeaderBar
         search={
+          <div data-tour="game-search" style={{ flex: 1, minWidth: 0 }}>
             <GameSearchBox
               value={gameSearch}
               onChange={setGameSearch}
@@ -1433,6 +1548,7 @@ export default function Home() {
               onPickGame={handlePickSearchedGame}
               onInvalid={() => showToast(t("ui_type_at_least_2_letters_to"), "info")}
             />
+          </div>
         }
         accounts={accounts}
         loginLoading={loginLoading}
@@ -1544,6 +1660,7 @@ export default function Home() {
 
     {/* BOTTOM: docked launch bar */}
     {accounts.length > 0 && (
+      <div data-tour="launch-bar" style={{ flexShrink: 0 }}>
       <LaunchBar
         launchThumb={launchThumb}
         launchGame={launchGame}
@@ -1573,35 +1690,52 @@ export default function Home() {
         onLaunchApp={handleLaunchApp}
         onLaunch={handleLaunch}
       />
+      </div>
     )}
 
-      <PlayStatsModal
-        open={showPlayStats}
-        data={playStatsData}
-        onClose={() => setShowPlayStats(false)}
-      />
+      {showPlayStats && (
+        <Suspense fallback={null}>
+          <PlayStatsModal
+            open={showPlayStats}
+            data={playStatsData}
+            onClose={() => setShowPlayStats(false)}
+          />
+        </Suspense>
+      )}
 
-      <PrivateServerSetupModal
-        modal={privateServerModal}
-        privateServerInput={privateServerInput}
-        setPrivateServerInput={setPrivateServerInput}
-        onClose={() => setPrivateServerModal(null)}
-        onSave={handleSavePrivateServer}
-      />
+      {privateServerModal && (
+        <Suspense fallback={null}>
+          <PrivateServerSetupModal
+            modal={privateServerModal}
+            privateServerInput={privateServerInput}
+            setPrivateServerInput={setPrivateServerInput}
+            onClose={() => setPrivateServerModal(null)}
+            onSave={handleSavePrivateServer}
+          />
+        </Suspense>
+      )}
 
-      <RemoveGameConfirmModal
-        open={!!deleteConfirmModal}
-        onClose={() => setDeleteConfirmModal(null)}
-        onConfirm={handleConfirmDeleteGame}
-      />
+      {deleteConfirmModal && (
+        <Suspense fallback={null}>
+          <RemoveGameConfirmModal
+            open={!!deleteConfirmModal}
+            onClose={() => setDeleteConfirmModal(null)}
+            onConfirm={handleConfirmDeleteGame}
+          />
+        </Suspense>
+      )}
 
-      <SetAccountGroupModal
-        open={!!groupModal}
-        groupInput={groupInput}
-        setGroupInput={setGroupInput}
-        onClose={() => setGroupModal(null)}
-        onSave={handleSaveGroup}
-      />
+      {groupModal && (
+        <Suspense fallback={null}>
+          <SetAccountGroupModal
+            open={!!groupModal}
+            groupInput={groupInput}
+            setGroupInput={setGroupInput}
+            onClose={() => setGroupModal(null)}
+            onSave={handleSaveGroup}
+          />
+        </Suspense>
+      )}
 
       {/* Account Context Menu */}
       {accountMenu && (() => {
@@ -1713,6 +1847,22 @@ export default function Home() {
               }}
             />
           )}
+          {accountMenu.account.cookie_status === "Banned" && (
+            <DropdownItem
+              icon={<IconSvg><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></IconSvg>}
+              label={t("fix_moderation_menu")}
+              sub={t("fix_moderation_sub")}
+              onClick={async () => {
+                const acc = accountMenu.account;
+                setAccountMenu(null);
+                try {
+                  await invoke("open_moderation_window", { userId: acc.user_id });
+                } catch (err) {
+                  showToast(String(err), "error");
+                }
+              }}
+            />
+          )}
           <DropdownItem
             icon={<IconSvg><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /><path d="m9 12 2 2 4-4" /></IconSvg>}
             label={t("accp_check_login")}
@@ -1748,28 +1898,39 @@ export default function Home() {
         );
       })()}
 
-      <AccountConfigSidebarModal
-        account={configSidebarAccount}
-        onClose={() => setConfigSidebarUserId(null)}
-        onRefresh={refreshAccounts}
-        onRemoveAccount={(userId, username) => void handleRemoveAccount(userId, username)}
-      />
+      {configSidebarAccount && (
+        <Suspense fallback={null}>
+          <AccountConfigSidebarModal
+            account={configSidebarAccount}
+            onClose={() => setConfigSidebarUserId(null)}
+            onRefresh={refreshAccounts}
+            onRemoveAccount={(userId, username) => void handleRemoveAccount(userId, username)}
+          />
+        </Suspense>
+      )}
 
+      {dumpAccount && (
+        <Suspense fallback={null}>
+          <AccountDetailsDumpModal
+            account={dumpAccount}
+            onClose={() => setDumpAccount(null)}
+            onCopy={handleCopyDumpDetails}
+          />
+        </Suspense>
+      )}
 
-      <AccountDetailsDumpModal
-        account={dumpAccount}
-        onClose={() => setDumpAccount(null)}
-        onCopy={handleCopyDumpDetails}
-      />
-
-      <SavePasswordPromptModal
-        prompt={savePasswordPrompt}
-        savePasswordInput={savePasswordInput}
-        setSavePasswordInput={setSavePasswordInput}
-        onClose={() => setSavePasswordPrompt(null)}
-        onSubmit={handleSavePasswordSubmit}
-        onSubmitEnter={handleSavePasswordEnter}
-      />
+      {savePasswordPrompt && (
+        <Suspense fallback={null}>
+          <SavePasswordPromptModal
+            prompt={savePasswordPrompt}
+            savePasswordInput={savePasswordInput}
+            setSavePasswordInput={setSavePasswordInput}
+            onClose={() => setSavePasswordPrompt(null)}
+            onSubmit={handleSavePasswordSubmit}
+            onSubmitEnter={handleSavePasswordEnter}
+          />
+        </Suspense>
+      )}
 
       {groupDialog && (
         <LaunchGroupDialog

@@ -6,7 +6,7 @@ import { BrowserRouter, Navigate, Routes, Route, useLocation } from "react-route
 import TopBar       from "./components/TopBar";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import Home         from "./pages/Home";
-import Accounts     from "./pages/Accounts";
+const Accounts = lazy(() => import("./pages/Accounts"));
 const AccountGenerator = lazy(() => import("./pages/AccountGenerator"));
 const Utilities = lazy(() => import("./pages/Utilities"));
 const Settings = lazy(() => import("./pages/Settings"));
@@ -15,21 +15,24 @@ const Bootstrapper = lazy(() => import("./pages/Bootstrapper"));
 const ThemePage = lazy(() => import("./pages/Theme"));
 const Premium = lazy(() => import("./pages/Premium"));
 import PremiumAutoBackup from "./components/PremiumAutoBackup";
+import SeasonalBackdrop from "./components/SeasonalBackdrop";
 const Performance = lazy(() => import("./pages/Performance"));
 const Changelog = lazy(() => import("./pages/Changelog"));
-import LaunchProgress from "./pages/LaunchProgress";
-import Onboarding    from "./pages/Onboarding";
-import AppLock       from "./pages/AppLock";
-import SecuritySetup from "./pages/SecuritySetup";
-import VaultUnlock   from "./pages/VaultUnlock";
+const LaunchProgress = lazy(() => import("./pages/LaunchProgress"));
+const Onboarding = lazy(() => import("./pages/Onboarding"));
+const AppLock = lazy(() => import("./pages/AppLock"));
+const SecuritySetup = lazy(() => import("./pages/SecuritySetup"));
+const VaultUnlock = lazy(() => import("./pages/VaultUnlock"));
 import { BootstrapperProvider } from "./context/BootstrapperContext";
 import { SavedGamesProvider } from "./context/SavedGamesContext";
+import { SessionsProvider } from "./context/SessionsContext";
 import { UpdateWatcher } from "./components/UpdateWatcher";
 import { UpdateProvider } from "./context/UpdateContext";
 import { useLanguage } from "./context/LanguageContext";
 import { applyDisplay } from "./lib/display";
 import { LoginQueueBar } from "./components/LoginQueueBar";
 import { QuickSearch } from "./components/QuickSearch";
+import { GuidedTour } from "./components/GuidedTour";
 
 const PAGE_LABELS: Record<string, string> = {
   "/":             "On Home",
@@ -58,14 +61,17 @@ function AppContent() {
 
   if (isProgressWindow) {
     return (
-      <Routes>
-        <Route path="/launch-progress" element={<LaunchProgress />} />
-      </Routes>
+      <Suspense fallback={null}>
+        <Routes>
+          <Route path="/launch-progress" element={<LaunchProgress />} />
+        </Routes>
+      </Suspense>
     );
   }
 
   return (
     <div className="app">
+      <SeasonalBackdrop />
       <PremiumAutoBackup />
       <TopBar />
       <div className="app-body">
@@ -97,6 +103,7 @@ function AppContent() {
 function AppInner() {
   const { t, setLanguage } = useLanguage();
   const { hydrateTheme } = useTheme();
+  const toast = useToast();
   const [ready, setReady] = useState(false);
   const [startError, setStartError] = useState("");
   const [onboardingDone, setOnboardingDone] = useState(
@@ -153,6 +160,22 @@ function AppInner() {
     return () => { if (unlisten) unlisten(); };
   }, [lockOnMinimize]);
 
+  // Surface a subtle toast when the user triggers a system-wide global hotkey.
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    listen<{ action: string; count?: number; freedMb?: number }>("global-hotkey-action", ({ payload }) => {
+      if (payload.action === "sort") toast.info(t("ui_arrange_now"));
+      else if (payload.action === "mute") toast.info(payload.count ? t("perf_alts_muted").replace("{1}", String(payload.count)) : t("perf_mute_none"));
+      else if (payload.action === "unmute") toast.info(payload.count ? t("perf_alts_unmuted").replace("{1}", String(payload.count)) : t("perf_mute_none"));
+      else if (payload.action === "trim") toast.info(payload.count ? t("perf_trimmed_msg").replace("{1}", String(payload.freedMb ?? 0)).replace("{2}", String(payload.count)) : t("ui_no_roblox_windows_are_open"));
+    }).then(fn => {
+      if (!active) fn();
+      else unlisten = fn;
+    });
+    return () => { active = false; if (unlisten) unlisten(); };
+  }, [toast, t]);
+
   if (startError) return <main style={{ padding: 40 }}><h2>Reiya could not finish starting</h2><p>{startError}</p><p>{t("ui_close_roblox_and_any_windows_using")}</p><button onClick={() => invoke("premium_restart")}>{t("ui_restart_and_retry")}</button></main>;
   if (!ready) {
     return (
@@ -176,24 +199,28 @@ function AppInner() {
     <BrowserRouter>
       <BootstrapperProvider>
         <SavedGamesProvider>
+        <SessionsProvider>
         <ConfirmProvider>
-          {needsVaultUnlock && <VaultUnlock onUnlocked={() => setVaultUnlocked(true)} />}
-          {!needsVaultUnlock && locked && <AppLock onUnlocked={() => setLocked(false)} />}
-          {!needsVaultUnlock && !securitySetupDone && (
-            <SecuritySetup onDone={(mode) => {
-              setSecurityMode(mode);
-              setVaultUnlocked(true);
-              setSecuritySetupDone(true);
-              localStorage.setItem("reiya_security_setup_v1", "done");
-            }} />
-          )}
-          {!needsVaultUnlock && securitySetupDone && !onboardingDone && (
-            <Onboarding onDone={() => setOnboardingDone(true)} />
-          )}
+          <Suspense fallback={null}>
+            {needsVaultUnlock && <VaultUnlock onUnlocked={() => setVaultUnlocked(true)} />}
+            {!needsVaultUnlock && locked && <AppLock onUnlocked={() => setLocked(false)} />}
+            {!needsVaultUnlock && !securitySetupDone && (
+              <SecuritySetup onDone={(mode) => {
+                setSecurityMode(mode);
+                setVaultUnlocked(true);
+                setSecuritySetupDone(true);
+                localStorage.setItem("reiya_security_setup_v1", "done");
+              }} />
+            )}
+            {!needsVaultUnlock && securitySetupDone && !onboardingDone && (
+              <Onboarding onDone={() => setOnboardingDone(true)} />
+            )}
+          </Suspense>
           {!needsVaultUnlock && <AppContent />}
           {!needsVaultUnlock && !locked && <RefundNotice />}
-          {!needsVaultUnlock && !locked && securitySetupDone && onboardingDone && <><QuickSearch /><LoginQueueBar /></>}
+          {!needsVaultUnlock && !locked && securitySetupDone && onboardingDone && <><QuickSearch /><GuidedTour /><LoginQueueBar /></>}
         </ConfirmProvider>
+        </SessionsProvider>
         </SavedGamesProvider>
       </BootstrapperProvider>
     </BrowserRouter>
@@ -204,17 +231,17 @@ import { ConfirmProvider } from "./components/ConfirmDialog";
 import { RefundNotice } from "./components/RefundNotice";
 import { LanguageProvider } from "./context/LanguageContext";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
-import { ToastProvider } from "./components/Toast";
-import Updater from "./pages/Updater";
+import { ToastProvider, useToast } from "./components/Toast";
+const Updater = lazy(() => import("./pages/Updater"));
 
 export default function App() {
-  if (window.location.pathname === "/updater") return <Updater />;
+  if (window.location.pathname === "/updater") return <Suspense fallback={null}><Updater /></Suspense>;
 
   if (window.location.pathname === "/launch-progress") {
     return (
       <LanguageProvider>
         <ThemeProvider>
-          <LaunchProgress />
+          <Suspense fallback={null}><LaunchProgress /></Suspense>
         </ThemeProvider>
       </LanguageProvider>
     );

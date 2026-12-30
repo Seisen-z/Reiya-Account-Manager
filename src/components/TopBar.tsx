@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { FaDiscord, FaTiktok, FaYoutube } from "react-icons/fa6";
 import {
-  LuCheck, LuChevronDown, LuCrown, LuDownload, LuGamepad2, LuGauge, LuRefreshCw, LuGlobe, LuHeart, LuHouse, LuLayoutGrid, LuMonitor,
+  LuCheck, LuChevronDown, LuCircleHelp, LuCrown, LuDownload, LuGamepad2, LuGauge, LuRefreshCw, LuGlobe, LuHeart, LuHouse, LuLayoutGrid, LuMonitor,
   LuPalette, LuScrollText, LuSearch, LuSettings, LuUserPlus, LuUsers, LuWrench,
 } from "react-icons/lu";
 import type { IconType } from "react-icons";
@@ -15,6 +15,7 @@ import RateBanner from "./RateBanner";
 import Tooltip from "./ui/Tooltip";
 import { openKofi } from "./KofiButton";
 import { openQuickSearch } from "./QuickSearch";
+import { openGuidedTour } from "./GuidedTour";
 
 interface RatingStats { average: number; count: number; }
 interface NavEntry { to: string; id: string; Icon: IconType; }
@@ -55,10 +56,12 @@ const open = (url: string) => { void openUrl(url).catch(() => window.open(url, "
 /** Window title bar and main navigation in one strip. */
 export default function TopBar() {
   const win = getCurrentWindow();
-  const { currentVersion, checking, status, targetVersion, checkNow, startUpdate } = useUpdate();
+  const { currentVersion, checking, status, targetVersion, progress, checkNow, startUpdate, openModal } = useUpdate();
   const { t } = useLanguage();
   const { pathname } = useLocation();
   const hasUpdate = status !== "idle" && !!targetVersion;
+  const isDownloading = status === "downloading" || status === "verifying";
+  const isReady = status === "ready" && !!targetVersion;
   const label = (id: string) => (id === "premium" ? "Premium" : t(id));
 
   const [ratingStats, setRatingStats] = useState<RatingStats | null>(null);
@@ -81,13 +84,16 @@ export default function TopBar() {
   useEffect(() => {
     let cancelled = false;
     const fetchCount = () => {
+      if (document.hidden) return;
       invoke<{ online: number; running: number | null }>("get_live_count")
         .then(count => { if (!cancelled) setLive(count); })
         .catch(() => {});
     };
     fetchCount();
     const id = setInterval(fetchCount, 30000);
-    return () => { cancelled = true; clearInterval(id); };
+    const onVis = () => { if (!document.hidden) fetchCount(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { cancelled = true; clearInterval(id); document.removeEventListener("visibilitychange", onVis); };
   }, []);
 
   // Drag the window from any empty part of the bar.
@@ -117,6 +123,9 @@ export default function TopBar() {
         >
           {close => (
             <>
+              <button role="menuitem" className="topbar-menu-item" onClick={() => { close(); openGuidedTour(); }}>
+                <LuCircleHelp size={14} /> {t("tour_guide_title")}
+              </button>
               {LINKS.map(({ label: name, href, Icon }) => (
                 <button key={name} role="menuitem" className="topbar-menu-item" onClick={() => { close(); open(href); }}>
                   <Icon size={14} /> {name}
@@ -185,16 +194,57 @@ export default function TopBar() {
       {/* Secondary pages, update, window controls */}
       <div className="topbar-side topbar-side--right">
         <button
-          className={`topbar-status${hasUpdate ? " has-update" : ""}`}
-          disabled={checking || status === "starting"}
-          title={hasUpdate ? t("update_tip").replace("{v}", targetVersion ?? "") : t("update_check_tip").replace("{v}", currentVersion ?? "")}
-          onClick={() => { if (hasUpdate) startUpdate(); else void checkNow(); }}
+          className={`topbar-status${isReady ? " is-ready" : hasUpdate ? " has-update" : ""}`}
+          disabled={checking || status === "installing"}
+          title={
+            isReady ? t("updc_ready_body")
+              : isDownloading ? `${t("ui_downloading").replace("{1}", String(Math.floor(progress.percent)))} · ${t("updc_keep_using")}`
+              : hasUpdate ? t("update_tip").replace("{v}", targetVersion ?? "")
+              : t("update_check_tip").replace("{v}", currentVersion ?? "")
+          }
+          onClick={() => {
+            if (isDownloading || isReady) openModal();
+            else if (hasUpdate) startUpdate();
+            else void checkNow();
+          }}
         >
-          {hasUpdate ? <LuDownload size={13} /> : checking ? <LuRefreshCw size={13} style={{ animation: "spin 1s linear infinite" }} /> : <LuCheck size={13} />}
-          <span className="topbar-hide-narrow">{hasUpdate ? `${t("update_btn")} v${targetVersion}` : checking ? t("checking") : t("up_to_date")}</span>
+          {isDownloading
+            ? <LuRefreshCw size={13} style={{ animation: "spin 1s linear infinite" }} />
+            : isReady ? <LuDownload size={13} />
+            : hasUpdate ? <LuDownload size={13} />
+            : checking ? <LuRefreshCw size={13} style={{ animation: "spin 1s linear infinite" }} />
+            : <LuCheck size={13} />}
+          <span className="topbar-hide-narrow">
+            {status === "downloading"
+              ? t("ui_downloading").replace("{1}", String(Math.floor(progress.percent)))
+              : status === "verifying" ? t("upd_verifying")
+              : isReady ? t("updc_ready").replace("{v}", targetVersion)
+              : hasUpdate ? `${t("update_btn")} v${targetVersion}`
+              : checking ? t("checking")
+              : t("up_to_date")}
+          </span>
         </button>
         <Tooltip content={`${t("search_quick")} (Ctrl+K)`} position="bottom">
-          <button className="topbar-icon" aria-label={t("search_quick")} onClick={openQuickSearch}><LuSearch size={16} /></button>
+          <button
+            className="topbar-search"
+            data-tour="quick-search"
+            aria-label={`${t("search_quick")} (Ctrl+K)`}
+            onClick={openQuickSearch}
+          >
+            <LuSearch size={13} />
+            <span className="topbar-hide-narrow">{t("search_btn_label")}</span>
+            <kbd className="topbar-kbd">Ctrl+K</kbd>
+          </button>
+        </Tooltip>
+        <Tooltip content={t("tour_guide_tip")} position="bottom">
+          <button
+            className="topbar-icon"
+            data-tour="tour-help"
+            aria-label={t("tour_guide_title")}
+            onClick={openGuidedTour}
+          >
+            <LuCircleHelp size={16} />
+          </button>
         </Tooltip>
         {SIDE_TABS.map(({ to, id, Icon }) => (
           <Tooltip key={to} content={label(id)} position="bottom">
@@ -223,11 +273,11 @@ export default function TopBar() {
   );
 }
 
-function Tab({ to, Icon, label }: NavEntry & { label: string }) {
+function Tab({ to, id, Icon, label }: NavEntry & { label: string }) {
   const { pathname } = useLocation();
   const active = pathname === to;
   const link = (
-    <NavLink to={to} end aria-label={label} className={`topbar-tab${active ? " active" : ""}`}>
+    <NavLink to={to} end data-tour={`tab-${id}`} aria-label={label} className={`topbar-tab${active ? " active" : ""}`}>
       <Icon size={16} />
       {active && <span className="topbar-tab-label">{label}</span>}
     </NavLink>
