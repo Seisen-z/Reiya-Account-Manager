@@ -950,29 +950,58 @@ struct RbxAuthUser {
 }
 
 fn body_mentions_moderation(body: &str) -> bool {
-    let lower = body.to_lowercase();
-    lower.contains("moderated")
-        || lower.contains("banned")
-        || lower.contains("terminated")
-        || lower.contains("not approved")
-        || lower.contains("account deleted")
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    let mut messages: Vec<&str> = Vec::new();
+    if let Some(arr) = json.get("errors").and_then(|v| v.as_array()) {
+        for err in arr {
+            if let Some(msg) = err.get("message").and_then(|v| v.as_str()) {
+                messages.push(msg);
+            }
+        }
+    }
+    if let Some(msg) = json.get("message").and_then(|v| v.as_str()) {
+        messages.push(msg);
+    }
+    messages.into_iter().any(|msg| {
+        let lower = msg.trim().to_lowercase();
+        lower == "moderated"
+            || lower == "banned"
+            || lower == "not approved"
+            || lower.contains("user is moderated")
+            || lower.contains("account is moderated")
+            || lower.contains("user has been moderated")
+            || lower.contains("account has been moderated")
+            || lower.contains("user is banned")
+            || lower.contains("account is banned")
+            || lower.contains("user is not approved")
+            || lower.contains("account is not approved")
+            || lower.contains("account deleted")
+            || lower.contains("account terminated")
+    })
 }
 
 fn format_moderation_payload(json: &serde_json::Value) -> Option<String> {
+    if json.get("isReactivated").and_then(|v| v.as_bool()) == Some(true) {
+        return None;
+    }
     let punishment = json
         .get("punishmentTypeDescription")
         .and_then(|v| v.as_str())
         .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let has_id = json
+        .filter(|s| {
+            !s.is_empty()
+                && !matches!(
+                    s.to_ascii_lowercase().as_str(),
+                    "none" | "null" | "nopunishment" | "no punishment"
+                )
+        });
+    let has_punishment_id = json
         .get("punishmentId")
         .and_then(|v| v.as_i64())
-        .is_some_and(|id| id > 0)
-        || json
-            .get("punishedUserId")
-            .and_then(|v| v.as_i64())
-            .is_some_and(|id| id > 0);
-    if punishment.is_none() && !has_id {
+        .is_some_and(|id| id > 0);
+    if punishment.is_none() && !has_punishment_id {
         return None;
     }
 
@@ -1003,6 +1032,7 @@ fn format_moderation_payload(json: &serde_json::Value) -> Option<String> {
 async fn fetch_user_ban_status(client: &reqwest::Client, user_id: i64) -> Option<bool> {
     let resp = client
         .get(format!("https://users.roblox.com/v1/users/{}", user_id))
+        .timeout(std::time::Duration::from_secs(6))
         .send()
         .await
         .ok()?;
@@ -1017,6 +1047,7 @@ async fn fetch_moderation_detail(client: &reqwest::Client, cookie: &str) -> Opti
     let resp = client
         .get("https://usermoderation.roblox.com/v1/not-approved")
         .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
+        .timeout(std::time::Duration::from_secs(6))
         .send()
         .await
         .ok()?;
@@ -1028,15 +1059,21 @@ async fn fetch_moderation_detail(client: &reqwest::Client, cookie: &str) -> Opti
 }
 
 async fn check_ban_or_moderation(client: &reqwest::Client, user_id: Option<i64>, cookie: &str) -> Option<String> {
-    if let Some(detail) = fetch_moderation_detail(client, cookie).await {
-        return Some(detail);
-    }
     if let Some(uid) = user_id {
-        if fetch_user_ban_status(client, uid).await == Some(true) {
+        let (detail, is_banned) = tokio::join!(
+            fetch_moderation_detail(client, cookie),
+            fetch_user_ban_status(client, uid),
+        );
+        if let Some(detail) = detail {
+            return Some(detail);
+        }
+        if is_banned == Some(true) {
             return Some("Account is banned or terminated on Roblox.".into());
         }
+        None
+    } else {
+        fetch_moderation_detail(client, cookie).await
     }
-    None
 }
 
 fn describe_reqwest_error(err: &reqwest::Error) -> String {
@@ -1116,28 +1153,36 @@ enum LoginCheck {
     Failed { detail: String },
 }
 
+/// Limits concurrent account checks so startup/bulk checks never flood Roblox
+/// and queued requests don't burn their timeout waiting in line.
+fn login_check_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEM: std::sync::LazyLock<tokio::sync::Semaphore> =
+        std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(3));
+    &SEM
+}
+
 /// Checks a saved login, distinguishing valid, expired cookies, banned/moderated accounts,
 /// rate limits, and network/server errors.
 async fn check_login(user_id: Option<i64>, cookie: &str) -> LoginCheck {
-    let Ok(client) = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0")
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-    else {
-        return LoginCheck::Failed {
-            detail: "Could not initialize HTTP client for account check.".into(),
-        };
-    };
+    let _permit = login_check_semaphore().acquire().await;
+    let client = http();
 
     for attempt in 0..2 {
         let resp = match client
             .get("https://users.roblox.com/v1/users/authenticated")
             .header("Cookie", format!(".ROBLOSECURITY={}", cookie))
+            .timeout(std::time::Duration::from_secs(15))
             .send()
             .await
         {
             Ok(r) => r,
-            Err(e) => return LoginCheck::Failed { detail: describe_reqwest_error(&e) },
+            Err(e) => {
+                if attempt == 0 && (e.is_timeout() || e.is_connect()) {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    continue;
+                }
+                return LoginCheck::Failed { detail: describe_reqwest_error(&e) };
+            }
         };
 
         let status = resp.status();
@@ -1149,16 +1194,9 @@ async fn check_login(user_id: Option<i64>, cookie: &str) -> LoginCheck {
                 .filter_map(|hdr| hdr.to_str().ok())
                 .rfind(|s| s.contains(".ROBLOSECURITY="))
                 .map(clean_cookie);
-            let parsed_uid = resp
-                .json::<serde_json::Value>()
-                .await
-                .ok()
-                .and_then(|v| v.get("id").and_then(|id| id.as_i64()))
-                .or(user_id);
-            let active_cookie = rotated.as_deref().unwrap_or(cookie);
-            if let Some(detail) = check_ban_or_moderation(&client, parsed_uid, active_cookie).await {
-                return LoginCheck::Banned { detail };
-            }
+            // Roblox already rejects banned/moderated sessions on /v1/users/authenticated
+            // (HTTP 403/401). Returning immediately on 200 OK avoids two extra requests per
+            // healthy account and prevents stale moderation data from flagging active logins.
             return LoginCheck::Valid { rotated };
         }
 
@@ -1178,11 +1216,11 @@ async fn check_login(user_id: Option<i64>, cookie: &str) -> LoginCheck {
             }
             if body_mentions_moderation(&body) {
                 return LoginCheck::Banned {
-                    detail: "Account is banned or moderated on Roblox (HTTP 403).".into(),
+                    detail: "Account is moderated on Roblox (HTTP 403).".into(),
                 };
             }
             return LoginCheck::Failed {
-                detail: "Roblox refused this session (HTTP 403). The account may be moderated, challenged, or IP-restricted.".into(),
+                detail: "Roblox refused this session (HTTP 403). The account may be challenged, rate-limited, or IP-restricted.".into(),
             };
         }
 
@@ -1193,7 +1231,7 @@ async fn check_login(user_id: Option<i64>, cookie: &str) -> LoginCheck {
                     .get("retry-after")
                     .and_then(|v| v.to_str().ok())
                     .and_then(|s| s.parse::<u64>().ok())
-                    .map(|s| s.clamp(1, 4))
+                    .map(|s| s.clamp(1, 5))
                     .unwrap_or(2);
                 tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
                 continue;
@@ -1204,6 +1242,10 @@ async fn check_login(user_id: Option<i64>, cookie: &str) -> LoginCheck {
         }
 
         if status.is_server_error() {
+            if attempt == 0 {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                continue;
+            }
             return LoginCheck::Failed {
                 detail: format!("Roblox servers returned an error (HTTP {}). Try again shortly.", status.as_u16()),
             };
@@ -7449,18 +7491,18 @@ pub fn run() {
 
             let app_handle_cookie = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let mut last_check: Option<std::time::Instant> = None;
+                // Start the timer at launch so this periodic pass doesn't collide with
+                // the UI's startup health check and double-hit Roblox at t=0.
+                let mut last_check = std::time::Instant::now();
                 loop {
                     let enabled = read_bool_setting("CookieHealthMonitorEnabled", true);
                     let interval_mins = read_usize_setting("CookieHealthIntervalMinutes", 60).clamp(5, 10_080) as u64;
 
-                    let should_check = enabled && match last_check {
-                        None => true,
-                        Some(inst) => inst.elapsed() >= std::time::Duration::from_secs(interval_mins * 60),
-                    };
+                    let should_check = enabled
+                        && last_check.elapsed() >= std::time::Duration::from_secs(interval_mins * 60);
 
                     if should_check {
-                        last_check = Some(std::time::Instant::now());
+                        last_check = std::time::Instant::now();
 
                         let accounts = load_stored();
                         let mut changed = false;
@@ -7689,6 +7731,22 @@ mod tests {
         use super::*;
         assert_eq!(format_moderation_payload(&serde_json::json!({})), None);
         assert_eq!(format_moderation_payload(&serde_json::json!({"punishmentId": 0})), None);
+        assert_eq!(
+            format_moderation_payload(&serde_json::json!({
+                "punishedUserId": 12345,
+                "punishmentId": 0,
+                "punishmentTypeDescription": "None"
+            })),
+            None
+        );
+        assert_eq!(
+            format_moderation_payload(&serde_json::json!({
+                "punishmentId": 123,
+                "punishmentTypeDescription": "Ban 1 Day",
+                "isReactivated": true
+            })),
+            None
+        );
         let ban = format_moderation_payload(&serde_json::json!({
             "punishmentId": 123,
             "punishmentTypeDescription": "Ban 1 Day",
@@ -7698,6 +7756,7 @@ mod tests {
         assert!(ban.contains("Ban 1 Day") && ban.contains("2026-12-31") && ban.contains("Harassment"));
         assert!(body_mentions_moderation(r#"{"errors":[{"code":0,"message":"User is moderated"}]}"#));
         assert!(!body_mentions_moderation(r#"{"errors":[{"code":0,"message":"Token Validation Failed"}]}"#));
+        assert!(!body_mentions_moderation(r#"<html><body>Access not approved: IP banned</body></html>"#));
 
         let _dir = test_support::TempAppData::new();
         let acc = test_support::account(777, "secret-cookie");

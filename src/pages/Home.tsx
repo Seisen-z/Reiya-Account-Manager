@@ -248,7 +248,7 @@ export default function Home() {
     let firstError = "";
     try {
       for (let i = 0; i < accounts.length; i++) {
-        if (i > 0) await new Promise(r => setTimeout(r, 250));
+        if (i > 0) await new Promise(r => setTimeout(r, 150));
         const acc = accounts[i];
         const res = await handleCheckCookie(acc.user_id, true);
         if (res.account) {
@@ -611,15 +611,14 @@ export default function Home() {
     if (accounts.length === 0 || healthCheckedRef.current) return;
     healthCheckedRef.current = true;
     const queue = [...accounts];
-    setHealthStatus(prev => {
-      const next = { ...prev };
-      for (const acc of queue) next[acc.user_id] = "checking";
-      return next;
-    });
-    const MAX_PARALLEL = 3;
+    const MAX_PARALLEL = 2;
     const worker = async () => {
+      let checkedAny = false;
       for (let acc = queue.shift(); acc; acc = queue.shift()) {
+        if (checkedAny) await new Promise(r => setTimeout(r, 120));
+        checkedAny = true;
         const userId = acc.user_id;
+        setHealthStatus(prev => ({ ...prev, [userId]: "checking" }));
         try {
           const res = await invoke<{ account: Account; check_error: string | null }>("check_account_health", { userId });
           setAccounts(prev => {
@@ -1150,10 +1149,10 @@ export default function Home() {
     }, 3000);
   };
 
-  /** Why the saved login can't be used, or null. Asks Roblox when it was never checked. */
+  /** Why the saved login can't be used, or null. Asks Roblox when never checked or previously flagged as moderated. */
   const loginProblem = async (account: Account): Promise<string | null> => {
     let current = account;
-    if (current.cookie_status !== "Valid" && current.cookie_status !== "Expired" && current.cookie_status !== "Banned") {
+    if (current.cookie_status !== "Valid" && current.cookie_status !== "Expired") {
       const checked = await handleCheckCookie(account.user_id, true);
       if (!checked.account) return checked.error || "Couldn't reach Roblox.";
       current = checked.account;

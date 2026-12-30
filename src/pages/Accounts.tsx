@@ -281,12 +281,15 @@ export default function Accounts() {
       // Auto re-validate Unknown cookies silently on startup
       const unknowns = data.filter(a => a.cookie_status === "Unknown" || !a.cookie_status);
       if (unknowns.length > 0) {
-        // Check at most 3 at a time so Roblox doesn't rate-limit a big list
+        // Check at most 2 at a time with gentle pacing so Roblox doesn't rate-limit a big list
         const queue = [...unknowns];
-        setCheckingIds(prev => { const next = new Set(prev); queue.forEach(a => next.add(a.user_id)); return next; });
         const worker = async () => {
+          let checkedAny = false;
           for (let acc = queue.shift(); acc; acc = queue.shift()) {
+            if (checkedAny) await new Promise(r => setTimeout(r, 120));
+            checkedAny = true;
             const userId = acc.user_id;
+            setCheckingIds(prev => new Set(prev).add(userId));
             try {
               const updated = await invoke<Account>("validate_cookie", { userId });
               updateAccounts(prev => prev.map(a => a.user_id === userId ? updated : a));
@@ -297,7 +300,7 @@ export default function Accounts() {
             setCheckingIds(prev => { const next = new Set(prev); next.delete(userId); return next; });
           }
         };
-        const workers = Math.min(3, queue.length);
+        const workers = Math.min(2, queue.length);
         for (let i = 0; i < workers; i++) void worker();
       }
     } catch (e) { console.error("Failed to load accounts:", e); }
@@ -815,7 +818,7 @@ export default function Accounts() {
     let firstError = "";
     for (let i = 0; i < targets.length; i++) {
       const acc = targets[i];
-      if (i > 0) await new Promise(r => setTimeout(r, 250));
+      if (i > 0) await new Promise(r => setTimeout(r, 150));
       setCheckingIds(prev => new Set(prev).add(acc.user_id));
       setCheckErrors(prev => { if (!(acc.user_id in prev)) return prev; const n = { ...prev }; delete n[acc.user_id]; return n; });
       try {

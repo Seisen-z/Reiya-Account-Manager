@@ -40,6 +40,16 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.5.2", date: "2026-12-30", title: "Faster account checks and moderation false-positive fixes",
+    changes: [
+      { kind: "fixed", text: "Account checks now return immediately on a valid login instead of making two extra moderation requests per healthy account, making startup and bulk checks much faster and preventing timeouts." },
+      { kind: "fixed", text: "Shared pooled connections, bounded concurrency, and automatic retries now prevent large account lists from timing out during checks." },
+      { kind: "fixed", text: "The background cookie monitor no longer collides with the Home startup check on launch." },
+      { kind: "fixed", text: "Tightened moderation detection so non-active payloads and non-JSON HTTP 403 responses cannot falsely mark working accounts as banned." },
+      { kind: "improved", text: "Launching a previously flagged account now re-checks it automatically, and sidebar rows show concise status hints (such as Warn, Ban duration, Timed out, or Rate limited)." },
+    ],
+  },
+  {
     version: "1.5.1", date: "2026-12-30", title: "Account check hints, header layering and stability fixes",
     changes: [
       { kind: "improved", text: "Account checks now tell you why a check failed: banned or moderated (with Roblox moderation details when available), expired cookie, rate-limited (HTTP 429), refused (HTTP 403), or offline/timed out." },

@@ -9,17 +9,35 @@ import { accountSlotsFull, useAccountPlan } from "../lib/useAccountPlan";
 
 type Health = "checking" | "valid" | "invalid" | "banned" | "error" | "unknown";
 
+function compactCheckError(reason: string): string {
+  if (/timed out/i.test(reason)) return "Timed out";
+  if (/rate-limited|429/i.test(reason)) return "Rate limited";
+  if (/could not connect|couldn't reach/i.test(reason)) return "Network error";
+  if (/HTTP 403/i.test(reason)) return "HTTP 403";
+  if (/HTTP 5\d\d/i.test(reason)) return "Roblox error";
+  return reason;
+}
+
+function compactModerationReason(reason: string): string {
+  const m = /^Account moderated \(([^)]+)\)(?: until (\d{4}-\d{2}-\d{2}))?/i.exec(reason);
+  if (m) return m[2] ? `${m[1]} · until ${m[2]}` : m[1];
+  if (/HTTP 403/i.test(reason)) return "HTTP 403";
+  return reason;
+}
+
 /** One plain-language status for an account, e.g. "Ready", "Banned / Moderated", "Login expired", "Playing · Doors". */
 function accountStatus(account: Account, isActive: boolean, activeGame: string | undefined, checking: boolean, health: Health, checkError: string | undefined, t: (k: string) => string) {
   if (isActive) return { color: "var(--green)", text: activeGame ? `${t("acc_status_playing")} · ${activeGame}` : t("acc_status_playing"), pulse: true, tip: "" };
   if (checking || health === "checking") return { color: "#FBBF24", text: t("acc_status_checking"), pulse: false, tip: "" };
   if (health === "error" || checkError) {
     const reason = checkError || "";
-    return { color: "#FB923C", text: reason ? `${t("acc_status_check_failed")} · ${reason}` : t("acc_status_check_failed"), pulse: false, tip: reason };
+    const short = reason ? compactCheckError(reason) : "";
+    return { color: "#FB923C", text: short ? `${t("acc_status_check_failed")} · ${short}` : t("acc_status_check_failed"), pulse: false, tip: reason };
   }
   if (health === "banned" || (account.cookie_status === "Banned" && health !== "valid")) {
     const reason = account.status_reason || "";
-    return { color: "var(--red)", text: reason ? `${t("acc_status_banned")} · ${reason}` : t("acc_status_banned"), pulse: false, tip: reason };
+    const short = reason ? compactModerationReason(reason) : "";
+    return { color: "var(--red)", text: short ? `${t("acc_status_banned")} · ${short}` : t("acc_status_banned"), pulse: false, tip: reason };
   }
   // A fresh successful check this session wins over an older saved "Expired".
   if (health === "invalid" || (account.cookie_status === "Expired" && health !== "valid")) {

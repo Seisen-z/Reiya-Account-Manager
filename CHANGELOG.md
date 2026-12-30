@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.5.2 - 2026-12-30 - Faster account checks and moderation false-positive fixes
+
+### Fixed
+- Account checks no longer make two extra moderation requests after Roblox already confirms a login is valid (`HTTP 200`), making startup and bulk checks much faster and preventing timeouts across large account lists.
+- Reused a shared pooled HTTP client with bounded concurrency and automatic retries on transient timeouts, `5xx`, and `429` responses instead of opening a new connection per account.
+- Fixed the background cookie health monitor colliding with the Home startup check right when the app opens.
+- Tightened Roblox moderation detection so empty/reactivated payloads or non-JSON `HTTP 403` responses cannot falsely flag healthy accounts as banned.
+- Launching an account previously marked as moderated now re-checks it automatically so acknowledged warnings or expired bans clear back to Ready.
+- Sidebar status labels now show concise hints (e.g. `Warn`, `Ban 7 Days`, `Timed out`, `Rate limited`) instead of clipping the message prefix.
+
 ## v1.5.1 - 2026-12-30 - Account check hints, header layering and stability fixes
 
 ### Improved
