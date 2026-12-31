@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { recordPeakConcurrent } from "../lib/recap";
 
 export interface LiveSession {
   user_id: number | null;
@@ -52,6 +53,7 @@ export function SessionsProvider({ children }: { children: ReactNode }) {
   const refreshSessions = useCallback(async (): Promise<LiveSession[]> => {
     try {
       const next = await invoke<LiveSession[]>("get_live_sessions");
+      if (next.length > 0) recordPeakConcurrent(next.length);
       setSessions(prev => (sessionsEqual(prev, next) ? prev : next));
       return next;
     } catch {

@@ -33,6 +33,7 @@ import { HomeHeaderBar } from "../components/HomeHeaderBar";
 import { LaunchBar } from "../components/LaunchBar";
 import { LaunchGroupDialog, LaunchGroups } from "../components/LaunchGroups";
 import { useLaunchGroups, type LaunchGroup } from "../lib/launchGroups";
+import { isWrappedSeason, openReiyaWrapped, recapYear, recordAfkSave, recordLaunchGroupUse } from "../lib/recap";
 import { explainLaunchError, type LaunchFix } from "../lib/launchErrors";
 import { openLoginWindow, useRelogin } from "../lib/relogin";
 import { useRemoveAccounts } from "../lib/useRemoveAccounts";
@@ -167,6 +168,10 @@ export default function Home() {
   // Play stats modal state & computations
   const [showPlayStats, setShowPlayStats] = useState(false);
   const [bulkChecking, setBulkChecking] = useState(false);
+  const wrapYr = recapYear();
+  const [wrapBannerDismissed, setWrapBannerDismissed] = useState(
+    () => localStorage.getItem(`reiya_wrapped_banner_${wrapYr}`) === "dismissed",
+  );
 
   const playStatsData = useMemo(() => {
     if (sessionHistory.length === 0) {
@@ -1295,6 +1300,7 @@ export default function Home() {
           continue;
         }
         afkScheduleRef.current.set(groupId, now + group.autoRestartHours * 3_600_000);
+        recordAfkSave();
         toast.info(t("group_afk_restarting").replace("{name}", group.name));
         for (const sess of activeMembers) {
           await invoke("kill_session", { pid: sess.pid }).catch(() => {});
@@ -1321,6 +1327,7 @@ export default function Home() {
       return;
     }
     setBulkLaunching(true);
+    recordLaunchGroupUse(group.name);
     if (group.perfPreset) {
       const preset = PRESETS.find(p => p.id === group.perfPreset);
       if (preset) {
@@ -1568,6 +1575,39 @@ export default function Home() {
       />
 
       <div className="scroll" style={{ flex: 1, padding: "4px 22px 24px", display: "flex", flexDirection: "column", gap: 0 }}>
+
+      {isWrappedSeason() && !wrapBannerDismissed && (
+        <div className="wrapped-home-banner">
+          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0, flex: 1 }}>
+            <span className="wrapped-home-badge">✦ {wrapYr}</span>
+            <div style={{ minWidth: 0 }}>
+              <div className="wrapped-home-title">
+                {t("wrap_banner_title").replace("{year}", String(wrapYr))}
+              </div>
+              <div className="wrapped-home-sub">
+                {t("wrap_banner_sub")}
+              </div>
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+            <button className="wrapped-home-btn" onClick={openReiyaWrapped}>
+              {t("wrap_banner_cta")}
+            </button>
+            <button
+              className="wrapped-icon-btn"
+              style={{ width: 26, height: 26 }}
+              aria-label={t("close_btn")}
+              title={t("close_btn")}
+              onClick={() => {
+                setWrapBannerDismissed(true);
+                localStorage.setItem(`reiya_wrapped_banner_${wrapYr}`, "dismissed");
+              }}
+            >
+              <XIcon size={11} />
+            </button>
+          </div>
+        </div>
+      )}
 
       <NowPlaying />
 

@@ -40,6 +40,16 @@ export function getChangesSince(fromVersion: string, toVersion: string): Changel
 // Newest first. Dates reflect when each version actually shipped.
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: "1.5.4", date: "2026-12-31", title: "Reiya Wrapped (Year in Review)",
+    changes: [
+      { kind: "new", text: "Reiya Wrapped: 8-slide animated Year in Review showing total playtime, active accounts used, peak simultaneous Roblox windows, #1 & Top 5 games, MVP & Top 5 accounts, 12-month activity chart, play-time vibe, and personalized Reiya Archetype." },
+      { kind: "new", text: "Dynamic slide-reactive Web Audio background soundtrack and transition SFX that build in intensity across slides, with a mute toggle (M) and live equalizer." },
+      { kind: "new", text: "Native Save Poster (PNG) export generating a 1080×1350 editorial Reiya Wrapped poster, plus one-click Copy Stats." },
+      { kind: "new", text: "Automatically activates every December 1–31 (and live right now) with a theme-aware Home banner and TopBar pill, plus year-round replay from Play Stats, Reiya menu, and Ctrl+K." },
+      { kind: "improved", text: "Raised default session history retention from 500 to 5,000 sessions so full-year multi-account recaps stay complete." },
+    ],
+  },
+  {
     version: "1.5.3", date: "2026-12-31", title: "Background updater, power tools, live seasonal themes & guided tour",
     changes: [
       { kind: "new", text: "In-app background updater with live MB progress, Hide to continue using Reiya, Stop Download, and one-click Restart Reiya." },

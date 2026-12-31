@@ -1,6 +1,8 @@
 import { FC, useState } from "react";
+import { LuSparkles } from "react-icons/lu";
 import { useLanguage } from "../context/LanguageContext";
 import { HomeModal } from "../pages/Home";
+import { openReiyaWrapped, recapYear } from "../lib/recap";
 
 export interface PlayStatsRankRow {
   rank: number;
@@ -19,7 +21,7 @@ export interface PlayStatsData {
 }
 
 /** The backend keeps this many sessions, so older play isn't counted. */
-const HISTORY_LIMIT = 500;
+const HISTORY_LIMIT = 5000;
 
 const ellipsis: React.CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
 
@@ -35,12 +37,21 @@ export const PlayStatsModal: FC<{
 
   return (
     <HomeModal title={t("play_stats")} onClose={onClose} wide>
-      <div>
-        <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: "-0.8px", lineHeight: 1.1 }}>{data.totalPlayTime}</div>
-        <div className="row-desc">
-          {data.totalSessions >= HISTORY_LIMIT ? t("ui_your_last_sessions").replace("{1}", String(HISTORY_LIMIT)) : `${data.totalSessions} ${data.totalSessions === 1 ? t("session") : t("sessions_plural")}`}
-          {data.totalSessions > 0 && ` · ${t("ui_most_played").replace("{1}", String(data.topAccount))}`}
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <div>
+          <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: "-0.8px", lineHeight: 1.1 }}>{data.totalPlayTime}</div>
+          <div className="row-desc">
+            {data.totalSessions >= HISTORY_LIMIT ? t("ui_your_last_sessions").replace("{1}", String(HISTORY_LIMIT)) : `${data.totalSessions} ${data.totalSessions === 1 ? t("session") : t("sessions_plural")}`}
+            {data.totalSessions > 0 && ` · ${t("ui_most_played").replace("{1}", String(data.topAccount))}`}
+          </div>
         </div>
+        <button
+          className="topbar-wrapped"
+          style={{ height: 32, padding: "0 12px", fontSize: 12 }}
+          onClick={() => { onClose(); openReiyaWrapped(); }}
+        >
+          <LuSparkles size={13} /> {t("wrap_menu_label").replace("{year}", String(recapYear()))}
+        </button>
       </div>
 
       <div className="segmented" style={{ alignSelf: "flex-start", flexShrink: 0 }}>

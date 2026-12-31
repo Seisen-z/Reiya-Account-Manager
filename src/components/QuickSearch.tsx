@@ -3,12 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { useNavigate } from "react-router-dom";
 import {
   LuCircleHelp, LuEye, LuKeyRound, LuLayers, LuLayoutGrid, LuMinimize2, LuPower,
-  LuSettings, LuUserPlus, LuVolume2, LuVolumeX, LuZap,
+  LuSettings, LuSparkles, LuUserPlus, LuVolume2, LuVolumeX, LuZap,
 } from "react-icons/lu";
 import { useLanguage } from "../context/LanguageContext";
 import { useSavedGames } from "../context/SavedGamesContext";
 import { useToast } from "./Toast";
 import { openGuidedTour } from "./GuidedTour";
+import { openReiyaWrapped, recapYear, recordRamFreedMb } from "../lib/recap";
 import { CATALOG } from "../data/catalog";
 import { SETTINGS_INDEX } from "../data/settingsIndex";
 import { loadLaunchGroups } from "../lib/launchGroups";
@@ -73,6 +74,10 @@ function Panel({ onClose }: { onClose: () => void }) {
     const actions: Omit<Entry, "section">[] = [
       ...(expired.length > 0 ? [{ id: "fix", title: t("relogin_all").replace("{n}", String(expired.length)), icon: icon(<LuKeyRound size={14} />), words: "login", run: () => void relogin(expired) }] : []),
       {
+        id: "act-reiya-wrapped", title: t("wrap_menu_label").replace("{year}", String(recapYear())), sub: t("wrap_qs_sub"), icon: icon(<LuSparkles size={14} />), words: "wrapped recap year review stats spotify summary",
+        run: () => openReiyaWrapped(),
+      },
+      {
         id: "act-guided-tour", title: t("tour_guide_title"), sub: t("tour_guide_sub"), icon: icon(<LuCircleHelp size={14} />), words: "guide tour onboarding help tutorial walkthrough shortcut",
         run: () => openGuidedTour(),
       },
@@ -84,7 +89,11 @@ function Panel({ onClose }: { onClose: () => void }) {
         id: "act-trim-ram", title: t("perf_trim_now"), sub: t("performance"), icon: icon(<LuZap size={14} />), words: "ram memory trim free clean",
         run: () => {
           invoke<{ count: number; freedMb: number }>("performance_trim_now")
-            .then(r => r.count ? toast.success(t("perf_trimmed_msg").replace("{1}", String(r.freedMb)).replace("{2}", String(r.count))) : toast.info(t("ui_no_roblox_windows_are_open")))
+            .then(r => {
+              if (r.freedMb > 0) recordRamFreedMb(r.freedMb);
+              if (r.count) toast.success(t("perf_trimmed_msg").replace("{1}", String(r.freedMb)).replace("{2}", String(r.count)));
+              else toast.info(t("ui_no_roblox_windows_are_open"));
+            })
             .catch(e => toast.error(String(e)));
         },
       },

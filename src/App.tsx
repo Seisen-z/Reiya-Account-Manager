@@ -23,6 +23,7 @@ const Onboarding = lazy(() => import("./pages/Onboarding"));
 const AppLock = lazy(() => import("./pages/AppLock"));
 const SecuritySetup = lazy(() => import("./pages/SecuritySetup"));
 const VaultUnlock = lazy(() => import("./pages/VaultUnlock"));
+const ReiyaWrapped = lazy(() => import("./components/ReiyaWrapped"));
 import { BootstrapperProvider } from "./context/BootstrapperContext";
 import { SavedGamesProvider } from "./context/SavedGamesContext";
 import { SessionsProvider } from "./context/SessionsContext";
@@ -33,6 +34,7 @@ import { applyDisplay } from "./lib/display";
 import { LoginQueueBar } from "./components/LoginQueueBar";
 import { QuickSearch } from "./components/QuickSearch";
 import { GuidedTour } from "./components/GuidedTour";
+import { recordRamFreedMb, WRAPPED_OPEN_EVENT } from "./lib/recap";
 
 const PAGE_LABELS: Record<string, string> = {
   "/":             "On Home",
@@ -116,6 +118,13 @@ function AppInner() {
   const [vaultUnlocked, setVaultUnlocked] = useState(false);
   const [locked, setLocked]               = useState(false);
   const [lockOnMinimize, setLockOnMinimize] = useState(false);
+  const [wrappedOpen, setWrappedOpen]     = useState(false);
+
+  useEffect(() => {
+    const onOpen = () => setWrappedOpen(true);
+    window.addEventListener(WRAPPED_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(WRAPPED_OPEN_EVENT, onOpen);
+  }, []);
 
   useEffect(() => {
     const restorePreferences=async()=>{
@@ -168,7 +177,10 @@ function AppInner() {
       if (payload.action === "sort") toast.info(t("ui_arrange_now"));
       else if (payload.action === "mute") toast.info(payload.count ? t("perf_alts_muted").replace("{1}", String(payload.count)) : t("perf_mute_none"));
       else if (payload.action === "unmute") toast.info(payload.count ? t("perf_alts_unmuted").replace("{1}", String(payload.count)) : t("perf_mute_none"));
-      else if (payload.action === "trim") toast.info(payload.count ? t("perf_trimmed_msg").replace("{1}", String(payload.freedMb ?? 0)).replace("{2}", String(payload.count)) : t("ui_no_roblox_windows_are_open"));
+      else if (payload.action === "trim") {
+        if (payload.freedMb) recordRamFreedMb(payload.freedMb);
+        toast.info(payload.count ? t("perf_trimmed_msg").replace("{1}", String(payload.freedMb ?? 0)).replace("{2}", String(payload.count)) : t("ui_no_roblox_windows_are_open"));
+      }
     }).then(fn => {
       if (!active) fn();
       else unlisten = fn;
@@ -219,6 +231,13 @@ function AppInner() {
           {!needsVaultUnlock && <AppContent />}
           {!needsVaultUnlock && !locked && <RefundNotice />}
           {!needsVaultUnlock && !locked && securitySetupDone && onboardingDone && <><QuickSearch /><GuidedTour /><LoginQueueBar /></>}
+          {wrappedOpen && (
+            <ErrorBoundary resetKey="reiya-wrapped">
+              <Suspense fallback={<div style={{ position: "fixed", inset: 0, zIndex: 99998, background: "#D4FF4F", color: "#0B0B0D", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 900, fontSize: 16 }}>Loading Reiya Wrapped…</div>}>
+                <ReiyaWrapped onClose={() => setWrappedOpen(false)} />
+              </Suspense>
+            </ErrorBoundary>
+          )}
         </ConfirmProvider>
         </SessionsProvider>
         </SavedGamesProvider>

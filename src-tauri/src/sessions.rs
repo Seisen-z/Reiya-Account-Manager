@@ -233,7 +233,7 @@ fn append_session_record(record: SessionRecord) {
     let _io = HISTORY_IO.lock().unwrap_or_else(|e| e.into_inner());
     let mut history = load_session_history();
     history.insert(0, record);
-    history.truncate(read_usize_setting("SessionHistoryMaxRecords", 500).clamp(10, 5000));
+    history.truncate(read_usize_setting("SessionHistoryMaxRecords", 5000).clamp(10, 5000));
     if let Ok(s) = serde_json::to_string_pretty(&history) {
         let _ = atomic_write(&session_history_path(), s);
     }

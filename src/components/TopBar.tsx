@@ -6,7 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { FaDiscord, FaTiktok, FaYoutube } from "react-icons/fa6";
 import {
   LuCheck, LuChevronDown, LuCircleHelp, LuCrown, LuDownload, LuGamepad2, LuGauge, LuRefreshCw, LuGlobe, LuHeart, LuHouse, LuLayoutGrid, LuMonitor,
-  LuPalette, LuScrollText, LuSearch, LuSettings, LuUserPlus, LuUsers, LuWrench,
+  LuPalette, LuScrollText, LuSearch, LuSettings, LuSparkles, LuUserPlus, LuUsers, LuWrench,
 } from "react-icons/lu";
 import type { IconType } from "react-icons";
 import { useUpdate } from "../context/UpdateContext";
@@ -16,6 +16,7 @@ import Tooltip from "./ui/Tooltip";
 import { openKofi } from "./KofiButton";
 import { openQuickSearch } from "./QuickSearch";
 import { openGuidedTour } from "./GuidedTour";
+import { isWrappedSeason, openReiyaWrapped, recapYear } from "../lib/recap";
 
 interface RatingStats { average: number; count: number; }
 interface NavEntry { to: string; id: string; Icon: IconType; }
@@ -123,6 +124,9 @@ export default function TopBar() {
         >
           {close => (
             <>
+              <button role="menuitem" className="topbar-menu-item" onClick={() => { close(); openReiyaWrapped(); }}>
+                <LuSparkles size={14} /> {t("wrap_menu_label").replace("{year}", String(recapYear()))}
+              </button>
               <button role="menuitem" className="topbar-menu-item" onClick={() => { close(); openGuidedTour(); }}>
                 <LuCircleHelp size={14} /> {t("tour_guide_title")}
               </button>
@@ -193,6 +197,14 @@ export default function TopBar() {
 
       {/* Secondary pages, update, window controls */}
       <div className="topbar-side topbar-side--right">
+        {isWrappedSeason() && (
+          <Tooltip content={t("wrap_topbar_tip").replace("{year}", String(recapYear()))} position="bottom">
+            <button className="topbar-wrapped" onClick={openReiyaWrapped}>
+              <LuSparkles size={12} />
+              <span className="topbar-hide-narrow">{t("wrap_topbar_pill").replace("{year}", String(recapYear()))}</span>
+            </button>
+          </Tooltip>
+        )}
         <button
           className={`topbar-status${isReady ? " is-ready" : hasUpdate ? " has-update" : ""}`}
           disabled={checking || status === "installing"}

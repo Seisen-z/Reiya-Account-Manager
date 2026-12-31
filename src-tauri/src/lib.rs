@@ -595,6 +595,33 @@ pub(crate) fn plan_account_limit_json(plan: &str) -> serde_json::Value {
     }
 }
 
+/// Opens a native Save dialog and writes a base64-encoded PNG (Reiya Wrapped poster) to disk.
+#[tauri::command]
+async fn save_wrapped_poster(app: tauri::AppHandle, base64_png: String, year: u32) -> Result<String, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let raw = base64_png
+        .strip_prefix("data:image/png;base64,")
+        .unwrap_or(&base64_png);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(raw)
+        .map_err(|e| format!("Invalid PNG data: {e}"))?;
+
+    let file_path = app.dialog()
+        .file()
+        .add_filter("PNG Image", &["png"])
+        .set_file_name(format!("Reiya-Wrapped-{year}.png"))
+        .blocking_save_file();
+
+    match file_path {
+        Some(path) => {
+            let path_str = path.to_string();
+            fs::write(&path_str, bytes).map_err(|e| e.to_string())?;
+            Ok(path_str)
+        }
+        None => Err("cancelled".into()),
+    }
+}
+
 #[tauri::command]
 fn get_free_account_limit() -> usize {
     FREE_ACCOUNT_LIMIT
@@ -8054,6 +8081,7 @@ pub fn run() {
             daily_backup::list_daily_backups,
             daily_backup::restore_daily_backup,
             backup::export_accounts,
+            save_wrapped_poster,
             get_free_account_limit,
             backup::import_accounts,
             backup::preview_account_import,

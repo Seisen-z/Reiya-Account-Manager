@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.5.4 - 2026-12-31 - Reiya Wrapped (Year in Review)
+
+### Added
+- **Reiya Wrapped (Spotify Wrapped-style Year in Review)**: An 8-slide full-bleed animated recap showing total playtime, sessions, best streak, **how many accounts you used**, **peak simultaneous Roblox windows**, your #1 game & Top 5 games, MVP account & Top 5 squad, 12-month play rhythm chart, personalized Reiya Archetype, and live-tracked extras (RAM freed, AFK auto-restarts, top launch group, favorite theme).
+- **Dynamic slide-reactive background soundtrack**: Offline Web Audio synth-pop groove and transition chimes that build in intensity across slides, with a mute toggle (`M`) and live equalizer.
+- **Shareable PNG Poster export**: Save a high-resolution `1080×1350` Reiya Wrapped poster directly to disk via the native Windows Save dialog, or copy your recap stats to clipboard.
+- **Automatic December schedule + live now**: Highlights automatically every **December 1–31** with a theme-aware Home banner and TopBar pill (and active immediately for launch), while remaining replayable year-round from Play Stats, the Reiya menu, and `Ctrl+K`.
+
+### Improved
+- Raised the default local session history limit from `500` to `5,000` sessions so full-year recaps retain a complete year of multi-account activity.
+
 ## v1.5.3 - 2026-12-31 - Background updater, power tools, live seasonal themes & guided tour
 
 ### Added

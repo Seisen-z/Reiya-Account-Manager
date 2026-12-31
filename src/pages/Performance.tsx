@@ -7,6 +7,7 @@ import {
   LuVolume2, LuVolumeX, LuX, LuZap,
 } from "react-icons/lu";
 import { idle, matches, PRESETS, room, usePerformance, useStatus, type Client, type Perf, type PcInfo } from "../lib/performance";
+import { recordRamFreedMb } from "../lib/recap";
 import { ToggleSwitch } from "../components/SettingControls";
 import { NumberBox, Row, Segmented, Select } from "../components/Rows";
 import { useToast } from "../components/Toast";
@@ -103,6 +104,7 @@ export default function Performance() {
     setTrimming(true);
     try {
       const res = await invoke<{ count: number; freedMb: number }>("performance_trim_now");
+      if (res.freedMb > 0) recordRamFreedMb(res.freedMb);
       if (res.count === 0) toast.info(t("ui_no_roblox_windows_are_open"));
       else toast.success(t("perf_trimmed_msg").replace("{1}", String(res.freedMb)).replace("{2}", String(res.count)));
     } catch (e) {
